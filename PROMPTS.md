@@ -23,3 +23,11 @@
   > 我想整一隻遊戲好似 trainlax 咁, 主要係透過旋轉一格格嘅路軌, 令到火車可以去到車站, 但係我想隨機生成無限關卡, 可以俾小朋友一直玩, 同埋可以有唔同國家嘅火車, 唔同城市唔同場景, 背景音樂係古典音樂, 目標喺xbox 嘅edge 可以用手制玩, 又或者喺電腦用keyboard and mouse 玩都得
   >
   > 每一個commit , 都將對應嘅prompt 都記低, 亦都要生成計劃書嘅markdown 先開工
+
+### Commit 2 — 核心路軌引擎、無限隨機生成器與六國主題資料
+- **階段說明**：實作路軌旋轉幾何 (`src/core/tiles.js`)、方向與難度常數 (`src/core/constants.js`)、連通追蹤求解器與連續圓弧曲線取樣 (`src/core/solver.js`)、100% 可解無限隨機關卡生成器與智慧提示器 (`src/core/generator.js`)、六大國家火車與場景主題配置 (`src/data/themes.js`)，以及涵蓋 120 關隨機驗證與曲線連續性的單元測試 (`tests/core.test.js`)。
+- **交付檔案**：`package.json`、`src/core/*`、`src/data/themes.js`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 我想整一隻遊戲好似 trainlax 咁, 主要係透過旋轉一格格嘅路軌, 令到火車可以去到車站, 但係我想隨機生成無限關卡, 可以俾小朋友一直玩, 同埋可以有唔同國家嘅火車, 唔同城市唔同場景, 背景音樂係古典音樂, 目標喺xbox 嘅edge 可以用手制玩, 又或者喺電腦用keyboard and mouse 玩都得
+  >
+  > 每一個commit , 都將對應嘅prompt 都記低, 亦都要生成計劃書嘅markdown 先開工

@@ -1,0 +1,20 @@
+{
+  "name": "world-rail-relax",
+  "version": "1.0.0",
+  "description": "《世界鐵道小鎮 World Rail Relax》— 兒童與親子旋轉路軌益智遊戲，支援無限隨機關卡、六國火車與場景、古典音樂及 Xbox Edge 手掣操作。",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "python3 -m http.server 8080"
+  },
+  "keywords": [
+    "trainlax",
+    "puzzle",
+    "train",
+    "gamepad",
+    "xbox-edge",
+    "kids",
+    "classical-music"
+  ],
+  "license": "MIT"
+}
