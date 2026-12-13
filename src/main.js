@@ -445,6 +445,9 @@ class WorldRail3DGame {
 
     this.updateHud();
     this.renderSettingsGrids();
+    if (!this.dom.menuModal.hidden && this.focusArea === 'modal') {
+      this.applyDomFocusHighlight();
+    }
   }
 
   updateHud() {
@@ -617,7 +620,7 @@ class WorldRail3DGame {
   }
 
   regenerateCurrentLevel() {
-    this.startLevel(this.state.levelNumber, this.state.lockedTheme);
+    this.startLevel(this.state.levelNumber, true);
   }
 
   switchThemeByDelta(delta) {
@@ -638,19 +641,19 @@ class WorldRail3DGame {
     this.state.customGridSize = null;
     this.state.customTrainCount = null;
     this.persist();
-    this.startLevel(this.state.levelNumber, this.state.lockedTheme);
+    this.startLevel(this.state.levelNumber, true);
   }
 
   setCustomGridSize(size) {
     this.state.customGridSize = size;
     this.persist();
-    this.startLevel(this.state.levelNumber, this.state.lockedTheme);
+    this.startLevel(this.state.levelNumber, true);
   }
 
   setCustomTrainCount(count) {
     this.state.customTrainCount = count;
     this.persist();
-    this.startLevel(this.state.levelNumber, this.state.lockedTheme);
+    this.startLevel(this.state.levelNumber, true);
   }
 
   cycleMusic() {
@@ -766,7 +769,6 @@ class WorldRail3DGame {
       btn.addEventListener('click', () => {
         this.sound.unlockAndStartMusic();
         this.selectTheme(t.id);
-        this.closeMenuModal();
       });
       this.dom.countryGrid.appendChild(btn);
     }
