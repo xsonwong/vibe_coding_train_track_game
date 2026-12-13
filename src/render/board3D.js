@@ -884,7 +884,7 @@ export class Board3DRenderer {
 
     if (camera) {
       for (const sign of this.stationSigns) {
-        sign.lookAt(camera.position);
+        sign.quaternion.copy(camera.quaternion);
       }
     }
 

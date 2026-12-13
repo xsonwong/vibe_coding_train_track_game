@@ -534,6 +534,9 @@ class WorldRail3DGame {
     this.focusArea = 'board';
     this.clearDomFocusHighlight();
     this.boostTimer = 0;
+    if (!this.cameraFollowTrain) {
+      this.scene3D.fitBoard(false);
+    }
 
     this.runningTrains = this.evalResult.trains.map((tr) => {
       const spline = buildTrainSpline(tr.routeSteps, 1);

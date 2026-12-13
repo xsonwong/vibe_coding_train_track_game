@@ -173,13 +173,13 @@ export class Scene3D {
     const vFovRad = (this.camera.fov * Math.PI) / 180;
     const fitH = (this.rows * 1.18) / (2 * Math.tan(vFovRad / 2));
     const fitW = (this.cols * 1.18) / (2 * Math.tan(vFovRad / 2) * aspect);
-    const idealDist = Math.max(fitH, fitW, maxDim * 1.15) * 1.06;
+    const idealDist = Math.max(fitH, fitW, maxDim * 1.15) * 1.14;
 
     this.camTarget.targetX = 0;
-    this.camTarget.targetZ = 0;
+    this.camTarget.targetZ = this.rows >= 14 ? 0.45 : 0.15;
     this.camTarget.distance = Math.min(this.maxDistance, Math.max(this.minDistance, idealDist));
     this.camTarget.yaw = 0;
-    this.camTarget.pitch = maxDim >= 14 ? 0.96 : 0.86;
+    this.camTarget.pitch = maxDim >= 14 ? 0.98 : 0.88;
 
     if (immediate) {
       Object.assign(this.camState, this.camTarget);
