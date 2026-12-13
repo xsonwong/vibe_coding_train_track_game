@@ -1,5 +1,5 @@
 /**
- * Core direction, tile type, grid presets, and multi-train difficulty constants for World Rail Relax 3D.
+ * Core direction, tile type, grid presets, and 1-to-5 train difficulty constants for World Rail 3D.
  */
 
 export const DIR = Object.freeze({
@@ -27,25 +27,57 @@ export const TILE_TYPE = Object.freeze({
 });
 
 export const GRID_SIZE_OPTIONS = Object.freeze([6, 8, 10, 12, 14, 16, 20]);
+export const TRAIN_COUNT_OPTIONS = Object.freeze([1, 2, 3, 4, 5]);
+export const MAX_TRAINS = 5;
 
+/**
+ * 5 distinct high-contrast railway line liveries so up to 5 trains & 10 stations stay unmistakable.
+ */
 export const TRAIN_LINE_COLORS = Object.freeze([
   {
     index: 0,
     code: '1',
-    name: '1號幹線',
-    hex: '#d9483b',
+    name: '1號赤紅線',
+    hex: '#dc3b35',
     glowHex: '#f5b82e',
-    badgeBg: 'rgba(217, 72, 59, 0.2)',
-    badgeBorder: '#e56b5f',
+    bodyHex: '#e6ecee',
+    stripeHex: '#c8322c',
   },
   {
     index: 1,
     code: '2',
-    name: '2號幹線',
+    name: '2號鈷藍線',
     hex: '#2563eb',
     glowHex: '#38bdf8',
-    badgeBg: 'rgba(37, 99, 235, 0.22)',
-    badgeBorder: '#60a5fa',
+    bodyHex: '#e5ebf2',
+    stripeHex: '#1d4ed8',
+  },
+  {
+    index: 2,
+    code: '3',
+    name: '3號翡翠線',
+    hex: '#16a34a',
+    glowHex: '#4ade80',
+    bodyHex: '#e7efe9',
+    stripeHex: '#15803d',
+  },
+  {
+    index: 3,
+    code: '4',
+    name: '4號琥珀線',
+    hex: '#ea580c',
+    glowHex: '#fb923c',
+    bodyHex: '#f2ece3',
+    stripeHex: '#c2410c',
+  },
+  {
+    index: 4,
+    code: '5',
+    name: '5號紫晶線',
+    hex: '#c026d3',
+    glowHex: '#e879f9',
+    bodyHex: '#efe9f2',
+    stripeHex: '#a21caf',
   },
 ]);
 
@@ -55,12 +87,12 @@ export const DIFFICULTY_MODES = Object.freeze({
     label: '環遊進階',
     shortLabel: '環遊',
     icon: '♾️',
-    description: '由 6×6 逐步擴張至 20×20，解鎖雙列車、分支道岔與環迴線。',
+    description: '由 6×6 單車一路升級至 20×20 五車大鐵網。',
   },
   classic: {
     id: 'classic',
     label: '經典小鎮',
-    shortLabel: '8×8',
+    shortLabel: '8×8 · 1車',
     icon: '🧭',
     cols: 8,
     rows: 8,
@@ -69,12 +101,12 @@ export const DIFFICULTY_MODES = Object.freeze({
     branches: 2,
     waypointsPerTrain: 0,
     distractorRatio: 0.34,
-    description: '8×8 立體小鎮，單列車體驗分支路軌與風景環迴。',
+    description: '8×8 單列車，輕鬆體驗分支道岔與環迴。',
   },
   dual: {
     id: 'dual',
     label: '雙車交匯',
-    shortLabel: '10×10 雙車',
+    shortLabel: '10×10 · 2車',
     icon: '🚉',
     cols: 10,
     rows: 10,
@@ -82,36 +114,50 @@ export const DIFFICULTY_MODES = Object.freeze({
     loops: 2,
     branches: 3,
     waypointsPerTrain: 0,
-    distractorRatio: 0.38,
-    description: '10×10 雙列車共用鐵網，平面交叉與道岔匯流調度。',
+    distractorRatio: 0.36,
+    description: '10×10 雙列車共用鐵網與道岔分流。',
   },
-  loop_hub: {
-    id: 'loop_hub',
-    label: '環迴樞紐',
-    shortLabel: '14×14 環迴',
-    icon: '🔁',
+  triple: {
+    id: 'triple',
+    label: '三車樞紐',
+    shortLabel: '14×14 · 3車',
+    icon: '🔀',
     cols: 14,
     rows: 14,
-    trainCount: 2,
+    trainCount: 3,
     loops: 3,
     branches: 5,
-    waypointsPerTrain: 1,
-    distractorRatio: 0.42,
-    description: '14×14 進階樞紐，多重環迴線、中途站與雙車分流。',
+    waypointsPerTrain: 0,
+    distractorRatio: 0.38,
+    description: '14×14 三列車多分支與環迴立體樞紐。',
+  },
+  quad: {
+    id: 'quad',
+    label: '四車交響',
+    shortLabel: '16×16 · 4車',
+    icon: '🔁',
+    cols: 16,
+    rows: 16,
+    trainCount: 4,
+    loops: 3,
+    branches: 6,
+    waypointsPerTrain: 0,
+    distractorRatio: 0.38,
+    description: '16×16 四列車大區域高密度鐵路調度。',
   },
   mega20: {
     id: 'mega20',
-    label: '20×20 終極鐵網',
-    shortLabel: '20×20 雙車',
+    label: '20×20 五車大網',
+    shortLabel: '20×20 · 5車',
     icon: '🌐',
     cols: 20,
     rows: 20,
-    trainCount: 2,
+    trainCount: 5,
     loops: 4,
     branches: 7,
-    waypointsPerTrain: 1,
-    distractorRatio: 0.44,
-    description: '400 格史詩級 20×20 3D 鐵道大世界，雙車＋全分支與環迴！',
+    waypointsPerTrain: 0,
+    distractorRatio: 0.38,
+    description: '400 格史詩 20×20 滿編五列車終極鐵道網！',
   },
 });
 
@@ -132,11 +178,11 @@ export function getJourneyConfig(levelNumber) {
     return {
       cols: 8,
       rows: 8,
-      trainCount: 1,
+      trainCount: 2,
       loops: 1,
       branches: 3,
       waypointsPerTrain: 0,
-      distractorRatio: 0.35,
+      distractorRatio: 0.34,
     };
   }
   if (lvl === 3) {
@@ -147,73 +193,73 @@ export function getJourneyConfig(levelNumber) {
       loops: 2,
       branches: 3,
       waypointsPerTrain: 0,
-      distractorRatio: 0.38,
+      distractorRatio: 0.36,
     };
   }
   if (lvl === 4) {
     return {
       cols: 12,
       rows: 12,
-      trainCount: 2,
+      trainCount: 3,
       loops: 2,
       branches: 4,
       waypointsPerTrain: 0,
-      distractorRatio: 0.4,
+      distractorRatio: 0.38,
     };
   }
   if (lvl === 5) {
     return {
       cols: 14,
       rows: 14,
-      trainCount: 2,
+      trainCount: 3,
       loops: 3,
       branches: 5,
-      waypointsPerTrain: 1,
-      distractorRatio: 0.42,
+      waypointsPerTrain: 0,
+      distractorRatio: 0.38,
     };
   }
   if (lvl === 6) {
     return {
       cols: 16,
       rows: 16,
-      trainCount: 2,
+      trainCount: 4,
       loops: 3,
       branches: 6,
-      waypointsPerTrain: 1,
-      distractorRatio: 0.43,
+      waypointsPerTrain: 0,
+      distractorRatio: 0.38,
     };
   }
-  // Level 7+: epic 20x20 alternating with 14x14 / 16x16 rhythm
+  // Level 7+: epic 20x20 5-train alternating with 14x14 (3-train) and 16x16 (4-train)
   const cycle = (lvl - 7) % 3;
   if (cycle === 0) {
     return {
       cols: 20,
       rows: 20,
-      trainCount: 2,
+      trainCount: 5,
       loops: 4,
       branches: 7,
-      waypointsPerTrain: 1,
-      distractorRatio: 0.44,
+      waypointsPerTrain: 0,
+      distractorRatio: 0.38,
     };
   }
   if (cycle === 1) {
     return {
       cols: 14,
       rows: 14,
-      trainCount: 2,
+      trainCount: 3,
       loops: 3,
       branches: 5,
-      waypointsPerTrain: 1,
-      distractorRatio: 0.42,
+      waypointsPerTrain: 0,
+      distractorRatio: 0.38,
     };
   }
   return {
     cols: 16,
     rows: 16,
-    trainCount: 2,
-    loops: 4,
+    trainCount: 4,
+    loops: 3,
     branches: 6,
-    waypointsPerTrain: 1,
-    distractorRatio: 0.43,
+    waypointsPerTrain: 0,
+    distractorRatio: 0.38,
   };
 }

@@ -1,6 +1,6 @@
 /**
- * 6 countries / cities / refined architectural 3D miniature palettes & dual-train liveries.
- * All themes are unlocked from the start and tailored for realistic tabletop 3D rendering.
+ * 6 countries / cities / refined architectural 3D miniature palettes & propulsion metadata.
+ * Electric trains (`emitsSmoke: false`) never emit smoke; only steam & diesel locomotives emit smoke.
  */
 
 export const THEMES = [
@@ -10,8 +10,9 @@ export const THEMES = [
     country: '日本',
     city: '東京・富士鐵道',
     title: '日本富士新幹線',
-    trainName: '新幹線 N700S / 富士特急',
+    trainName: '新幹線 N700S 電力列車',
     trainType: 'shinkansen',
+    emitsSmoke: false,
     whistleLabel: '高鐵清亮風笛',
     hasRiver: true,
     bridgeStyle: 'red_arch',
@@ -49,8 +50,9 @@ export const THEMES = [
     country: '英國',
     city: '倫敦・高地石橋',
     title: '英國皇家蒸汽幹線',
-    trainName: '皇家蘇格蘭人蒸汽火車 / 城際快車',
+    trainName: '皇家蘇格蘭人蒸汽火車',
     trainType: 'steam',
+    emitsSmoke: true,
     whistleLabel: '古典蒸汽雙音汽笛',
     hasRiver: true,
     bridgeStyle: 'stone',
@@ -88,8 +90,9 @@ export const THEMES = [
     country: '瑞士',
     city: '策馬特・阿爾卑斯',
     title: '瑞士雪山冰河特快',
-    trainName: '冰河特快車 / 阿爾卑斯快線',
+    trainName: '冰河特快車電力列車',
     trainType: 'glacier',
+    emitsSmoke: false,
     whistleLabel: '阿爾卑斯清脆雙音笛',
     hasRiver: true,
     bridgeStyle: 'viaduct',
@@ -127,8 +130,9 @@ export const THEMES = [
     country: '法國',
     city: '巴黎・普羅旺斯',
     title: '法國香頌高鐵網',
-    trainName: '法國高鐵 TGV / 蔚藍海岸號',
+    trainName: '法國高鐵 TGV 電力列車',
     trainType: 'tgv',
+    emitsSmoke: false,
     whistleLabel: '歐洲高鐵優雅和弦笛',
     hasRiver: true,
     bridgeStyle: 'stone',
@@ -166,8 +170,9 @@ export const THEMES = [
     country: '美國',
     city: '亞利桑那・紅岩峽谷',
     title: '美國西部紅岩大幹線',
-    trainName: '聖塔菲柴油重聯 / 太平洋號',
+    trainName: '聖塔菲柴油重聯列車',
     trainType: 'diesel',
+    emitsSmoke: true,
     whistleLabel: '美式西部渾厚雙音號角',
     hasRiver: true,
     bridgeStyle: 'wood',
@@ -205,8 +210,9 @@ export const THEMES = [
     country: '香港',
     city: '維多利亞港・翠嶺',
     title: '香港維港都會幹線',
-    trainName: '海港都會特快 / 機場快線',
+    trainName: '海港都會電力特快',
     trainType: 'harbour',
+    emitsSmoke: false,
     whistleLabel: '現代都會雙聲提示笛',
     hasRiver: true,
     bridgeStyle: 'cable',

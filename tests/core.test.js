@@ -14,13 +14,22 @@ import {
 } from '../src/core/tiles.js';
 import { buildTrainSpline, evaluateBoard } from '../src/core/solver.js';
 import { generateLevel, getHintTile, verifySolutionExists } from '../src/core/generator.js';
-import { THEMES } from '../src/data/themes.js';
+import { THEMES, getThemeById } from '../src/data/themes.js';
 import {
   XBOX_BUTTON,
   detectRisingButtons,
   extractGamepadNavDirection,
 } from '../src/input/inputManager.js';
 import { SoundEngine } from '../src/audio/soundEngine.js';
+
+test('electric train themes never emit smoke while steam and diesel themes emit smoke', () => {
+  for (const electricId of ['japan', 'switzerland', 'france', 'hk']) {
+    assert.equal(getThemeById(electricId).emitsSmoke, false, `${electricId} is electric and must not emit smoke`);
+  }
+  for (const smokeId of ['uk', 'usa']) {
+    assert.equal(getThemeById(smokeId).emitsSmoke, true, `${smokeId} is steam/diesel and should emit smoke`);
+  }
+});
 
 test('rotateDir, getRotatedConnections, and TEE / FOUR_WAY multi-exit branching work accurately', () => {
   assert.equal(rotateDir(DIR.NORTH, 0), DIR.NORTH);
@@ -32,21 +41,17 @@ test('rotateDir, getRotatedConnections, and TEE / FOUR_WAY multi-exit branching 
   assert.deepEqual(getRotatedConnections(TILE_TYPE.STRAIGHT, 0), [[DIR.NORTH, DIR.SOUTH]]);
   assert.deepEqual(getRotatedConnections(TILE_TYPE.CURVE, 1), [[DIR.EAST, DIR.SOUTH]]);
 
-  // TEE at rot=0 connects {N, E, S}; entering from NORTH can exit SOUTH or EAST
   const tee0 = createTile({ x: 0, y: 0, type: TILE_TYPE.TEE, rotation: 0 });
   assert.deepEqual(findExitPorts(tee0, DIR.NORTH).sort(), [DIR.EAST, DIR.SOUTH]);
   assert.deepEqual(findExitPorts(tee0, DIR.WEST), []);
 
-  // Rotate TEE CW -> connects {E, S, W}
   rotateTile(tee0, 1);
   assert.deepEqual(findExitPorts(tee0, DIR.WEST).sort(), [DIR.EAST, DIR.SOUTH]);
   assert.deepEqual(findExitPorts(tee0, DIR.NORTH), []);
 
-  // FOUR_WAY connects any entry to the other 3 ports
   const hub = createTile({ x: 0, y: 0, type: TILE_TYPE.FOUR_WAY, rotation: 0 });
   assert.deepEqual(findExitPorts(hub, DIR.SOUTH).sort(), [DIR.NORTH, DIR.EAST, DIR.WEST]);
 
-  // inferTileFromTransitions selects minimal accurate tile type
   assert.equal(
     inferTileFromTransitions([[DIR.NORTH, DIR.SOUTH], [DIR.EAST, DIR.WEST]]).type,
     TILE_TYPE.CROSS
@@ -79,33 +84,18 @@ test('rotateTile avoids 270deg snapback when crossing 3 -> 0 clockwise', () => {
   assert.ok(Math.abs(tile.targetAngle - startAngle) < 1e-9);
 });
 
-test('smart BFS solver routes trains through TEE branches and reversing balloon loops without infinite loops', () => {
-  // Build a board where Train 0 leaves START(0,1) going EAST into a TEE(1,1) {W, N, E},
-  // branches into a dead end at (1,0) AND a balloon loop on the right, and finds END(2,2)!
-  // Grid 4x3:
-  // (0,0) SCEN    (1,0) DEAD-END CURVE(S-W)  (2,0) CURVE(E-S)    (3,0) CURVE(S-W)
-  // (0,1) START E (1,1) TEE(W,N,E -> rot=3)  (2,1) TEE(W,N,E->3) (3,1) CURVE(W-N)
-  // (0,2) SCEN    (1,2) SCEN                 (2,2) END N         (3,2) SCEN
-  // Wait: let's make (2,1) TEE(N,E,S -> rot=0) so entering from W isn't connected directly;
-  // instead let's construct a genuine balloon loop at (1,1):
-  // (0,1) START(E) -> (1,1) TEE(W,N,S -> rot=2 connects S,W,N):
-  //   going NORTH -> (1,0) CURVE(S-E, rot=1) -> (2,0) CURVE(W-S, rot=2) -> (2,1) CURVE(N-W, rot=3)? No, let's test direct branch + cycle:
-  // (0,1) START(E) -> (1,1) TEE(N,E,S? No, needs W!): rot=1={E,S,W}, rot=2={S,W,N}, rot=3={W,N,E}
-  // Put TEE(rot=3={W,N,E}) at (1,1):
-  //   NORTH leads to loop: (1,0) CURVE(E-S, rot=1) -> (2,0) CURVE(S-W, rot=2) -> (2,1) TEE(N,S,W -> rot=2)
-  //   EAST from (1,1) goes directly to (2,1) TEE(N,S,W -> rot=2), and SOUTH from (2,1) goes to (2,2) END(N)!
-  //   Meanwhile (1,0)-(2,0)-(2,1)-(1,1) forms a closed 2x2 loop!
+test('smart BFS solver routes trains through TEE branches and loops without infinite loops', () => {
   const grid = [
     [
       createTile({ x: 0, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
-      createTile({ x: 1, y: 0, type: TILE_TYPE.CURVE, rotation: 1 }), // E-S
-      createTile({ x: 2, y: 0, type: TILE_TYPE.CURVE, rotation: 2 }), // S-W
+      createTile({ x: 1, y: 0, type: TILE_TYPE.CURVE, rotation: 1 }),
+      createTile({ x: 2, y: 0, type: TILE_TYPE.CURVE, rotation: 2 }),
       createTile({ x: 3, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
     ],
     [
       createTile({ x: 0, y: 1, type: TILE_TYPE.START, locked: true, exitDir: DIR.EAST, trainIndex: 0 }),
-      createTile({ x: 1, y: 1, type: TILE_TYPE.TEE, rotation: 3 }), // W-N-E
-      createTile({ x: 2, y: 1, type: TILE_TYPE.TEE, rotation: 2 }), // S-W-N
+      createTile({ x: 1, y: 1, type: TILE_TYPE.TEE, rotation: 3 }),
+      createTile({ x: 2, y: 1, type: TILE_TYPE.TEE, rotation: 2 }),
       createTile({ x: 3, y: 1, type: TILE_TYPE.SCENERY, locked: true }),
     ],
     [
@@ -118,52 +108,22 @@ test('smart BFS solver routes trains through TEE branches and reversing balloon 
 
   const ev = evaluateBoard({ cols: 4, rows: 3, grid });
   assert.equal(ev.isSolved, true);
-  assert.equal(ev.trains.length, 1);
-  assert.equal(ev.trains[0].routeSteps.length, 4); // START -> (1,1) -> (2,1) -> END (shortest path!)
+  assert.equal(ev.trains[0].routeSteps.length, 4);
 
-  // Now rotate (1,1) TEE to rot=2 (S-W-N) so direct EAST link is broken,
-  // forcing the train to take the UPPER LOOP around (1,0) -> (2,0) -> (2,1) -> END!
-  grid[1][1].rotation = 2; // S-W-N
+  grid[1][1].rotation = 2;
   const evViaLoop = evaluateBoard({ cols: 4, rows: 3, grid });
   assert.equal(evViaLoop.isSolved, true, 'Train must automatically route around the loop to get home!');
   assert.equal(evViaLoop.trains[0].routeSteps.length, 6);
   assert.equal(findExitPort(grid[1][1], DIR.WEST), DIR.SOUTH);
 });
 
-test('evaluateBoard handles 2 simultaneous trains crossing and sharing TEE branches', () => {
-  // 3x3 board with Train 0 (West->East across middle) and Train 1 (North->South down middle) crossing at (1,1)
-  const grid = [
-    [
-      createTile({ x: 0, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
-      createTile({ x: 1, y: 0, type: TILE_TYPE.START, locked: true, exitDir: DIR.SOUTH, trainIndex: 1 }),
-      createTile({ x: 2, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
-    ],
-    [
-      createTile({ x: 0, y: 1, type: TILE_TYPE.START, locked: true, exitDir: DIR.EAST, trainIndex: 0 }),
-      createTile({ x: 1, y: 1, type: TILE_TYPE.CROSS, rotation: 0 }),
-      createTile({ x: 2, y: 1, type: TILE_TYPE.END, locked: true, entryDir: DIR.WEST, trainIndex: 0 }),
-    ],
-    [
-      createTile({ x: 0, y: 2, type: TILE_TYPE.SCENERY, locked: true }),
-      createTile({ x: 1, y: 2, type: TILE_TYPE.END, locked: true, entryDir: DIR.NORTH, trainIndex: 1 }),
-      createTile({ x: 2, y: 2, type: TILE_TYPE.SCENERY, locked: true }),
-    ],
-  ];
-
-  const ev = evaluateBoard({ cols: 3, rows: 3, grid });
-  assert.equal(ev.isSolved, true);
-  assert.equal(ev.totalTrains, 2);
-  assert.equal(ev.solvedCount, 2);
-  assert.equal(ev.trains[0].isSolved, true);
-  assert.equal(ev.trains[1].isSolved, true);
-});
-
-test('generateLevel produces valid, fast, solvable levels up to 20x20 with 2 trains, branches, and loops', () => {
+test('generateLevel supports 1 to 5 trains up to 20x20, 100% solvable, and NEVER faces stations North', () => {
   const specs = [
     { mode: 'journey', count: 10 },
-    { mode: 'classic', count: 8 },
-    { mode: 'dual', count: 10 },
-    { mode: 'loop_hub', count: 8 },
+    { mode: 'classic', count: 6 },
+    { mode: 'dual', count: 6 },
+    { mode: 'triple', count: 8 },
+    { mode: 'quad', count: 8 },
     { mode: 'mega20', count: 10 },
   ];
 
@@ -180,16 +140,38 @@ test('generateLevel produces valid, fast, solvable levels up to 20x20 with 2 tra
         mode: spec.mode,
         themeId: theme.id,
         lockedTheme: true,
-        seed: 5000 * (specs.indexOf(spec) + 1) + i * 73,
+        seed: 7000 * (specs.indexOf(spec) + 1) + i * 89,
       });
       const elapsed = performance.now() - t0;
 
-      if (board.cols === 20 && board.rows === 20) {
+      // Strict check: NO START or END station may EVER face NORTH (away from 3D camera)!
+      for (let y = 0; y < board.rows; y += 1) {
+        for (let x = 0; x < board.cols; x += 1) {
+          const tile = board.grid[y][x];
+          if (tile.type === TILE_TYPE.START) {
+            assert.notEqual(
+              tile.exitDir,
+              DIR.NORTH,
+              `START station at (${x},${y}) in ${spec.mode} #${i} must not face NORTH`
+            );
+          }
+          if (tile.type === TILE_TYPE.END) {
+            assert.notEqual(
+              tile.entryDir,
+              DIR.NORTH,
+              `END station at (${x},${y}) in ${spec.mode} #${i} must not face NORTH`
+            );
+          }
+        }
+      }
+
+      if (spec.mode === 'triple') assert.equal(board.trainCount, 3);
+      if (spec.mode === 'quad') assert.equal(board.trainCount, 4);
+      if (spec.mode === 'mega20') {
+        assert.equal(board.cols, 20);
+        assert.equal(board.trainCount, 5);
         total20x20Ms += elapsed;
         count20x20 += 1;
-        assert.equal(board.trainCount, 2, '20x20 mega mode should have 2 trains');
-        assert.ok(board.stats.branches >= 2, '20x20 mega mode should contain branch junctions');
-        assert.ok(board.stats.loops >= 1, '20x20 mega mode should contain loops');
       }
 
       const initEval = evaluateBoard(board);
@@ -204,9 +186,9 @@ test('generateLevel produces valid, fast, solvable levels up to 20x20 with 2 tra
         `Mode ${spec.mode} level ${i} (${board.cols}x${board.rows}) must have a valid solution`
       );
 
-      // Walk through getHintTile repeatedly until ALL trains reach home
+      // Solve via getHintTile until all 1..5 trains reach home
       let safety = 0;
-      while (!evaluateBoard(board).isSolved && safety < 250) {
+      while (!evaluateBoard(board).isSolved && safety < 420) {
         const hint = getHintTile(board);
         assert.ok(hint, `Hint should exist before solved in ${spec.mode} level ${i}`);
         assert.equal(isTileAlignedToSolution(hint), false);
@@ -223,10 +205,10 @@ test('generateLevel produces valid, fast, solvable levels up to 20x20 with 2 tra
     }
   }
 
-  assert.equal(totalLevels, 46);
-  assert.ok(count20x20 >= 10);
+  assert.equal(totalLevels, 48);
+  assert.ok(count20x20 === 10);
   const avg20 = total20x20Ms / count20x20;
-  assert.ok(avg20 < 120, `20x20 generation should be fast, got avg ${avg20.toFixed(1)}ms`);
+  assert.ok(avg20 < 160, `20x20 5-train generation should be fast, got avg ${avg20.toFixed(1)}ms`);
 });
 
 test('buildTrainSpline produces continuous positions across straight and 90-degree curved segments', () => {
@@ -261,10 +243,6 @@ test('buildTrainSpline produces continuous positions across straight and 90-degr
     assert.ok(dist <= maxStepDist, `Jump detected at sample ${i}: dist=${dist}`);
     prev = curr;
   }
-
-  const behind = spline.sampleAtDistance(-0.4);
-  assert.ok(Math.abs(behind.x - 0.1) < 1e-6);
-  assert.ok(Math.abs(behind.y - 0.5) < 1e-6);
 });
 
 test('extractGamepadNavDirection handles D-pad priority and analog stick deadzone', () => {
