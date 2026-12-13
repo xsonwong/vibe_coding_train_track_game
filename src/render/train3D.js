@@ -2,18 +2,17 @@ import * as THREE from '../../vendor/three/three.module.js';
 import { TRAIN_LINE_COLORS } from '../core/constants.js';
 
 /**
- * Builds detailed 3D 3-car miniature trains for all 6 countries + Train 1/Train 2 liveries,
- * plus 3D steam/exhaust smoke puffs and arrival confetti celebration particles.
+ * Builds detailed 3D 3-car miniature trains for all 6 countries across up to 5 distinct railway lines,
+ * plus 3D steam/diesel smoke (strictly disabled for electric trains) and arrival celebration confetti.
  */
 export class Train3DSystem {
   constructor(trainGroup, effectsGroup) {
     this.trainGroup = trainGroup;
     this.effectsGroup = effectsGroup;
-    this.trainMeshes = []; // array per trainIndex: { head, car1, car2, chimneyLocalX, themeType }
+    this.trainMeshes = [];
     this.smokeParticles = [];
     this.confettiParticles = [];
     this.ambientParticles = [];
-    this.ambientThemeId = null;
 
     this.smokeGeo = new THREE.SphereGeometry(0.06, 7, 7);
     this.confettiGeo = new THREE.BoxGeometry(0.08, 0.02, 0.05);
@@ -47,10 +46,23 @@ export class Train3DSystem {
 
   _createTrainRig(theme, trainIndex, showLineMarker) {
     const p = theme.palette;
-    const primary = trainIndex === 1 ? p.train2Primary : p.train1Primary;
-    const secondary = trainIndex === 1 ? p.train2Secondary : p.train1Secondary;
-    const accent = trainIndex === 1 ? p.train2Accent : p.train1Accent;
-    const lineCfg = TRAIN_LINE_COLORS[trainIndex] || TRAIN_LINE_COLORS[0];
+    const lineCfg = TRAIN_LINE_COLORS[trainIndex % TRAIN_LINE_COLORS.length];
+
+    // Train 0 uses country's flagship livery; multi-train lines 1..4 adopt vivid distinct line liveries
+    let primary = p.train1Primary;
+    let secondary = p.train1Secondary;
+    let accent = p.train1Accent;
+    if (showLineMarker) {
+      if (theme.trainType === 'steam') {
+        primary = lineCfg.stripeHex;
+        secondary = '#26303c';
+        accent = '#e0b03b';
+      } else {
+        primary = lineCfg.bodyHex;
+        secondary = lineCfg.hex;
+        accent = lineCfg.glowHex;
+      }
+    }
 
     const matPrimary = new THREE.MeshStandardMaterial({ color: primary, roughness: 0.38, metalness: 0.22 });
     const matSecondary = new THREE.MeshStandardMaterial({ color: secondary, roughness: 0.42, metalness: 0.2 });
@@ -65,7 +77,6 @@ export class Train3DSystem {
       const frame = new THREE.Mesh(new THREE.BoxGeometry(len * 0.94, 0.055, wid * 0.88), matBogie);
       frame.position.y = 0.04;
       g.add(frame);
-      // 2 bogie wheel pairs
       const wheelGeo = new THREE.CylinderGeometry(0.038, 0.038, wid * 1.02, 8);
       for (const wx of [-len * 0.28, len * 0.28]) {
         const w = new THREE.Mesh(wheelGeo, matBogie);
@@ -83,7 +94,7 @@ export class Train3DSystem {
       body.castShadow = true;
       g.add(body);
 
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(len * 1.01, 0.045, wid * 1.02), matSecondary);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(len * 1.01, 0.05, wid * 1.02), matSecondary);
       stripe.position.y = 0.115;
       g.add(stripe);
 
@@ -96,8 +107,6 @@ export class Train3DSystem {
       g.add(winBand);
 
       if (theme.trainType === 'steam' && !isTail) {
-        // Coal tender styling for car 1 on steam train
-        body.material = matPrimary;
         body.scale.y = 0.8;
         body.position.y = 0.13;
         roof.visible = false;
@@ -108,8 +117,8 @@ export class Train3DSystem {
       }
 
       if (showLineMarker && !isTail) {
-        const badge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, wid * 0.65), matBeacon);
-        badge.position.set(0, 0.28, 0);
+        const badge = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.035, wid * 0.72), matBeacon);
+        badge.position.set(0, 0.285, 0);
         g.add(badge);
       }
       return g;
@@ -121,7 +130,6 @@ export class Train3DSystem {
       const g = makeChassis(len, wid);
 
       if (theme.trainType === 'steam') {
-        // Classic boiler + cab + brass dome + smokestack facing +X
         const cab = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, wid), matSecondary);
         cab.position.set(-0.15, 0.175, 0);
         cab.castShadow = true;
@@ -146,7 +154,6 @@ export class Train3DSystem {
         lamp.position.set(0.24, 0.14, 0);
         g.add(lamp);
       } else if (theme.trainType === 'shinkansen' || theme.trainType === 'tgv') {
-        // Aerodynamic bullet nose facing +X
         const mainBody = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.17, wid), matPrimary);
         mainBody.position.set(-0.08, 0.155, 0);
         mainBody.castShadow = true;
@@ -159,7 +166,7 @@ export class Train3DSystem {
         nose.castShadow = true;
         g.add(nose);
 
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.042, wid * 1.02), matSecondary);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.048, wid * 1.02), matSecondary);
         stripe.position.set(-0.05, 0.115, 0);
         g.add(stripe);
 
@@ -178,7 +185,6 @@ export class Train3DSystem {
           g.add(hl);
         }
       } else {
-        // Modern streamliner / Glacier Express / Santa Fe Diesel / MTR Harbour
         const body = new THREE.Mesh(new THREE.BoxGeometry(len, 0.18, wid), matPrimary);
         body.position.y = 0.16;
         body.castShadow = true;
@@ -188,7 +194,7 @@ export class Train3DSystem {
         hood.position.set(0.16, 0.162, 0);
         g.add(hood);
 
-        const trim = new THREE.Mesh(new THREE.BoxGeometry(len * 1.01, 0.036, wid * 1.02), matAccent);
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(len * 1.01, 0.042, wid * 1.02), matAccent);
         trim.position.y = 0.115;
         g.add(trim);
 
@@ -202,9 +208,8 @@ export class Train3DSystem {
       }
 
       if (showLineMarker) {
-        // Crisp glowing rooftop line beacon so Train 1 & Train 2 stand out on 20x20 maps
-        const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.14), matBeacon);
-        beacon.position.set(-0.1, 0.29, 0);
+        const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.055, 0.16), matBeacon);
+        beacon.position.set(-0.08, 0.3, 0);
         g.add(beacon);
       }
 
@@ -214,6 +219,7 @@ export class Train3DSystem {
     return {
       trainIndex,
       themeType: theme.trainType,
+      emitsSmoke: Boolean(theme.emitsSmoke),
       head: makeHead(),
       car1: makeCoach(0.44, 0.225, false),
       car2: makeCoach(0.44, 0.225, true),
@@ -239,7 +245,7 @@ export class Train3DSystem {
 
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.72 });
     const span = Math.max(board.cols, board.rows) + 4;
-    const count = Math.min(48, 18 + Math.floor(board.cols * 1.5));
+    const count = Math.min(44, 16 + Math.floor(board.cols * 1.4));
 
     for (let i = 0; i < count; i += 1) {
       const mesh = new THREE.Mesh(this.ambientGeo, mat);
@@ -260,10 +266,6 @@ export class Train3DSystem {
     }
   }
 
-  /**
-   * Position a 3-car train cleanly along its grid spline, converting (sx, sy) to centered 3D (x, z).
-   * Trailing cars emerge smoothly from the Departure station once their spline distance passes threshold.
-   */
   positionTrain(trainIndex, spline, headDist, cols, rows) {
     const rig = this.trainMeshes[trainIndex];
     if (!rig || !spline) return null;
@@ -307,16 +309,22 @@ export class Train3DSystem {
     };
   }
 
-  spawnSmoke(x, y, z, trainType = 'steam') {
-    const isHeavy = trainType === 'steam' || trainType === 'diesel';
+  /**
+   * Spawn smoke puffs strictly for steam & diesel locomotives (`emitsSmoke === true`).
+   * Electric trains (Shinkansen, TGV, Glacier Express, MTR Harbour) emit ZERO smoke.
+   */
+  spawnSmoke(x, y, z, trainType = 'steam', emitsSmoke = true) {
+    if (!emitsSmoke) return;
+
+    const isSteam = trainType === 'steam';
     const mat = new THREE.MeshBasicMaterial({
-      color: trainType === 'diesel' ? '#ded8d0' : '#ffffff',
+      color: isSteam ? '#ffffff' : '#d8d2ca',
       transparent: true,
-      opacity: isHeavy ? 0.72 : 0.35,
+      opacity: isSteam ? 0.72 : 0.42,
     });
     const mesh = new THREE.Mesh(this.smokeGeo, mat);
     mesh.position.set(x, y, z);
-    const baseScale = isHeavy ? 1.15 : 0.65;
+    const baseScale = isSteam ? 1.15 : 0.8;
     mesh.scale.setScalar(baseScale);
     this.effectsGroup.add(mesh);
 
@@ -327,7 +335,7 @@ export class Train3DSystem {
       vy: 0.65 + Math.random() * 0.35,
       vz: (Math.random() - 0.5) * 0.25,
       life: 0,
-      maxLife: isHeavy ? 1.1 : 0.6,
+      maxLife: isSteam ? 1.1 : 0.72,
       baseScale,
       startOpacity: mat.opacity,
     });
@@ -341,14 +349,14 @@ export class Train3DSystem {
 
   spawnCelebration(worldX, worldZ) {
     const colors = ['#f5b82e', '#34d399', '#38bdf8', '#f87171', '#fb923c', '#f8fafc'];
-    for (let i = 0; i < 48; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       const mat = new THREE.MeshBasicMaterial({
         color: colors[i % colors.length],
         transparent: true,
         opacity: 1,
       });
       const mesh = new THREE.Mesh(this.confettiGeo, mat);
-      mesh.position.set(worldX, 0.65, worldZ);
+      mesh.position.set(worldX, 0.75, worldZ);
       this.effectsGroup.add(mesh);
 
       const angle = Math.random() * Math.PI * 2;

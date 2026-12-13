@@ -1,11 +1,11 @@
 import * as THREE from '../../vendor/three/three.module.js';
 import { DIR, DIR_DX, DIR_DY, TILE_TYPE, TRAIN_LINE_COLORS } from '../core/constants.js';
-import { getRotatedConnections, isRotatableTrack } from '../core/tiles.js';
+import { isRotatableTrack } from '../core/tiles.js';
 import { makePairKey } from '../core/solver.js';
 
 /**
  * Build a crisp flat-topped curved rectangular rail BufferGeometry centered at (cx, cz)
- * sweeping between angle startA and endA in the XZ plane.
+ * sweeping between angle startA and endA in the XZ plane, with proper outward/upward normals.
  */
 function createArcBarGeometry(cx, cz, radius, width, height, startA, endA, segments = 12) {
   const rIn = radius - width / 2;
@@ -25,7 +25,6 @@ function createArcBarGeometry(cx, cz, radius, width, height, startA, endA, segme
     const xOut = cx + rOut * ca;
     const zOut = cz + rOut * sa;
 
-    // 4 vertices per ring: 0:in-bot, 1:out-bot, 2:out-top, 3:in-top
     positions.push(
       xIn, y0, zIn,
       xOut, y0, zOut,
@@ -37,11 +36,8 @@ function createArcBarGeometry(cx, cz, radius, width, height, startA, endA, segme
   for (let i = 0; i < segments; i += 1) {
     const base = i * 4;
     const next = (i + 1) * 4;
-    // Top face (+Y normal)
     indices.push(base + 3, next + 2, base + 2, base + 3, next + 3, next + 2);
-    // Outer wall (outward normal)
     indices.push(base + 1, next + 2, next + 1, base + 1, base + 2, next + 2);
-    // Inner wall (inward toward corner normal)
     indices.push(base + 0, next + 3, base + 3, base + 0, next + 0, next + 3);
   }
 
@@ -52,37 +48,114 @@ function createArcBarGeometry(cx, cz, radius, width, height, startA, endA, segme
   return geo;
 }
 
-/**
- * Create a sharp miniature signboard texture for stations ("1 出發", "1 屋企", "2 出發", "2 屋企").
- */
-function createStationSignTexture(code, label, accentHex) {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 96;
-  const ctx = c.getContext('2d');
-
-  ctx.fillStyle = '#18202b';
-  ctx.fillRect(0, 0, 256, 96);
-  ctx.strokeStyle = accentHex;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(4, 4, 248, 88);
-
-  // Number circle
-  ctx.fillStyle = accentHex;
+function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
-  ctx.arc(46, 48, 28, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '700 36px "Space Grotesk", "Noto Sans TC", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(code, 46, 50);
+/**
+ * Create ultra-distinct, razor-sharp CanvasTextures for Departure vs Destination stations:
+ *  - START (出發): Crisp bright WHITE card + bold colored border + Play Arrow ▶ + "出發"
+ *  - END   (終點): Rich SOLID LINE COLOR banner + shining GOLD frame + Vector House Icon + "終點"
+ */
+function createStationSignTexture(code, isEnd, accentHex) {
+  const c = document.createElement('canvas');
+  c.width = 320;
+  c.height = 120;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, c.width, c.height);
 
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '700 42px "Noto Sans TC", sans-serif';
-  ctx.textAlign = 'left';
-  ctx.fillText(label, 90, 50);
+  if (isEnd) {
+    // Vivid solid line-colored plaque with bright gold rim
+    drawRoundedRect(ctx, 6, 6, 308, 108, 22);
+    ctx.fillStyle = accentHex;
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#fde047';
+    ctx.stroke();
+
+    // Inner subtle dark backing for high legibility
+    drawRoundedRect(ctx, 16, 16, 288, 88, 14);
+    ctx.fillStyle = 'rgba(12, 18, 28, 0.22)';
+    ctx.fill();
+
+    // Bright white number circle
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(58, 60, 32, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = accentHex;
+    ctx.font = '800 42px "Space Grotesk", "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(code, 58, 62);
+
+    // Crisp vector House / Home icon in shining gold
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.moveTo(126, 34);
+    ctx.lineTo(152, 56);
+    ctx.lineTo(146, 56);
+    ctx.lineTo(146, 84);
+    ctx.lineTo(106, 84);
+    ctx.lineTo(106, 56);
+    ctx.lineTo(100, 56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(120, 64, 12, 20);
+
+    // Bold white label
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 48px "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('終點', 164, 63);
+  } else {
+    // High-contrast crisp WHITE plaque with bold colored rim for Departure
+    drawRoundedRect(ctx, 6, 6, 308, 108, 22);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = accentHex;
+    ctx.stroke();
+
+    // Solid colored number circle
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.arc(58, 60, 32, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 42px "Space Grotesk", "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(code, 58, 62);
+
+    // Crisp vector Play / Departure arrow ▶
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.moveTo(108, 38);
+    ctx.lineTo(146, 60);
+    ctx.lineTo(108, 82);
+    ctx.closePath();
+    ctx.fill();
+
+    // Deep slate text
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '800 48px "Noto Sans TC", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.fillText('出發', 160, 63);
+  }
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -91,13 +164,13 @@ function createStationSignTexture(code, label, accentHex) {
 
 /**
  * High-performance 3D board & diorama builder using shared geometries & material caches
- * so even 20x20 (400 tiles) builds in milliseconds and renders at 60fps.
+ * supporting 20x20 boards, 5 distinct train lines, and iconic Start vs End 3D station architecture.
  */
 export class Board3DRenderer {
   constructor(boardGroup) {
     this.root = boardGroup;
-    this.tileEntries = []; // { tile, tileGroup, rotGroup, glowMeshes, beaconRing }
-    this.animatedProps = []; // windmill blades, bobbing boats, pulsing beacons
+    this.tileEntries = [];
+    this.animatedProps = [];
     this.stationSigns = [];
     this.cursorMesh = null;
     this.currentBoard = null;
@@ -105,6 +178,9 @@ export class Board3DRenderer {
     this._initSharedGeometries();
     this.signTextureCache = new Map();
     this.materials = {};
+    this.lineAccentMats = [];
+    this.lineGlowMats = [];
+    this.lineBeaconMats = [];
   }
 
   _initSharedGeometries() {
@@ -127,17 +203,35 @@ export class Board3DRenderer {
       curveRailIn: createArcBarGeometry(0.5, -0.5, 0.36, 0.042, 0.048, Math.PI / 2, Math.PI, 12),
       curveRailOut: createArcBarGeometry(0.5, -0.5, 0.64, 0.042, 0.048, Math.PI / 2, Math.PI, 12),
       curveGlow: createArcBarGeometry(0.5, -0.5, 0.5, 0.12, 0.018, Math.PI / 2, Math.PI, 12),
-      // Bridge decks
+      // Bridges
       bridgeDeck: new THREE.BoxGeometry(0.52, 0.08, 1.0),
       bridgeParapet: new THREE.BoxGeometry(0.06, 0.14, 1.0),
-      // Switch stand for TEE / FOUR_WAY
+      // Switch stand
       switchBox: new THREE.BoxGeometry(0.1, 0.08, 0.1),
       switchPost: new THREE.CylinderGeometry(0.016, 0.016, 0.18, 6),
       switchLamp: new THREE.SphereGeometry(0.038, 8, 8),
-      // Waypoint star pillar
+      // Waypoint marker
       wpBase: new THREE.CylinderGeometry(0.13, 0.16, 0.08, 8),
       wpGem: new THREE.OctahedronGeometry(0.1, 0),
-      // Scenery primitives (shared across all 400 tiles!)
+      // DISTINCT START DEPOT (Arched Train Shed + Signal Gantry)
+      startPad: new THREE.BoxGeometry(0.94, 0.08, 0.94),
+      startArch: new THREE.CylinderGeometry(0.28, 0.28, 0.52, 12, 1, false, -Math.PI / 2, Math.PI),
+      startWall: new THREE.BoxGeometry(0.56, 0.18, 0.52),
+      startPortal: new THREE.BoxGeometry(0.36, 0.24, 0.06),
+      gantryPost: new THREE.BoxGeometry(0.045, 0.42, 0.045),
+      gantryBeam: new THREE.BoxGeometry(0.54, 0.055, 0.06),
+      // DISTINCT END GRAND HOME TERMINAL (Elevated Plaza + Gabled Hall + Tall Clock Spire + Double Halo + Crown Star)
+      endPlaza: new THREE.BoxGeometry(0.96, 0.1, 0.96),
+      endHall: new THREE.BoxGeometry(0.58, 0.34, 0.44),
+      endRoof: new THREE.ConeGeometry(0.46, 0.26, 4),
+      endTowerShaft: new THREE.BoxGeometry(0.24, 0.72, 0.24),
+      endTowerSpire: new THREE.ConeGeometry(0.2, 0.36, 4),
+      endClockBand: new THREE.BoxGeometry(0.26, 0.15, 0.26),
+      endCrownStar: new THREE.OctahedronGeometry(0.11, 0),
+      beaconInner: new THREE.RingGeometry(0.35, 0.43, 24),
+      beaconOuter: new THREE.RingGeometry(0.45, 0.52, 24),
+      signBoard: new THREE.PlaneGeometry(0.86, 0.32),
+      // Scenery primitives
       trunk: new THREE.CylinderGeometry(0.045, 0.065, 0.32, 6),
       pineLow: new THREE.ConeGeometry(0.24, 0.42, 7),
       pineHigh: new THREE.ConeGeometry(0.18, 0.36, 7),
@@ -145,22 +239,37 @@ export class Board3DRenderer {
       smallSphere: new THREE.SphereGeometry(0.14, 7, 7),
       houseBody: new THREE.BoxGeometry(0.46, 0.32, 0.38),
       houseRoof: new THREE.ConeGeometry(0.36, 0.24, 4),
-      towerTall: new THREE.BoxGeometry(0.24, 0.85, 0.24),
-      towerMid: new THREE.BoxGeometry(0.22, 0.58, 0.22),
+      towerTall: new THREE.BoxGeometry(0.24, 0.72, 0.24),
+      towerMid: new THREE.BoxGeometry(0.22, 0.5, 0.22),
       mesaBase: new THREE.CylinderGeometry(0.24, 0.42, 0.46, 6),
       mountainPeak: new THREE.ConeGeometry(0.42, 0.72, 6),
       snowCap: new THREE.ConeGeometry(0.17, 0.28, 6),
-      stationHall: new THREE.BoxGeometry(0.56, 0.34, 0.42),
-      stationRoof: new THREE.BoxGeometry(0.64, 0.1, 0.48),
-      signBoard: new THREE.PlaneGeometry(0.68, 0.25),
-      beaconRing: new THREE.RingGeometry(0.38, 0.46, 24),
     };
   }
 
   _buildThemeMaterials(theme) {
-    // Dispose previous theme materials
     Object.values(this.materials).forEach((m) => m?.dispose?.());
+    this.lineAccentMats.forEach((m) => m?.dispose?.());
+    this.lineGlowMats.forEach((m) => m?.dispose?.());
+    this.lineBeaconMats.forEach((m) => m?.dispose?.());
+
     const p = theme.palette;
+
+    this.lineAccentMats = TRAIN_LINE_COLORS.map(
+      (c) => new THREE.MeshStandardMaterial({ color: c.hex, roughness: 0.42, metalness: 0.12 })
+    );
+    this.lineGlowMats = TRAIN_LINE_COLORS.map(
+      (c) => new THREE.MeshBasicMaterial({ color: c.glowHex })
+    );
+    this.lineBeaconMats = TRAIN_LINE_COLORS.map(
+      (c) =>
+        new THREE.MeshBasicMaterial({
+          color: c.hex,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.88,
+        })
+    );
 
     this.materials = {
       groundA: new THREE.MeshStandardMaterial({ color: p.groundA, roughness: 0.92 }),
@@ -200,31 +309,22 @@ export class Board3DRenderer {
       switchMetal: new THREE.MeshStandardMaterial({ color: '#3b424c', roughness: 0.4, metalness: 0.6 }),
       switchLampOn: new THREE.MeshBasicMaterial({ color: '#34d399' }),
       switchLampOff: new THREE.MeshBasicMaterial({ color: '#d97706' }),
-      glowLine0: new THREE.MeshBasicMaterial({ color: TRAIN_LINE_COLORS[0].glowHex }),
-      glowLine1: new THREE.MeshBasicMaterial({ color: TRAIN_LINE_COLORS[1].glowHex }),
       glowSolved: new THREE.MeshBasicMaterial({ color: '#34d399' }),
-      stationWall: new THREE.MeshStandardMaterial({ color: p.stationWall, roughness: 0.72 }),
-      stationWin: new THREE.MeshBasicMaterial({ color: '#ffe8a3' }),
-      line0Accent: new THREE.MeshStandardMaterial({ color: TRAIN_LINE_COLORS[0].hex, roughness: 0.5 }),
-      line1Accent: new THREE.MeshStandardMaterial({ color: TRAIN_LINE_COLORS[1].hex, roughness: 0.5 }),
-      beaconLine0: new THREE.MeshBasicMaterial({
-        color: TRAIN_LINE_COLORS[0].hex,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.85,
-      }),
-      beaconLine1: new THREE.MeshBasicMaterial({
-        color: TRAIN_LINE_COLORS[1].hex,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.85,
-      }),
+      stationWall: new THREE.MeshStandardMaterial({ color: p.stationWall, roughness: 0.7 }),
+      stationWin: new THREE.MeshBasicMaterial({ color: '#ffe89c' }),
+      depotDark: new THREE.MeshStandardMaterial({ color: '#2b3440', roughness: 0.72, metalness: 0.2 }),
+      depotMetal: new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.42, metalness: 0.5 }),
+      portalDark: new THREE.MeshBasicMaterial({ color: '#111827' }),
+      endPlazaGold: new THREE.MeshStandardMaterial({ color: '#e6d8bd', roughness: 0.62 }),
+      spireDark: new THREE.MeshStandardMaterial({ color: '#253140', roughness: 0.5, metalness: 0.28 }),
       beaconSolved: new THREE.MeshBasicMaterial({
         color: '#22c55e',
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
       }),
+      goldStar: new THREE.MeshBasicMaterial({ color: '#fde047' }),
+      goldStarSolved: new THREE.MeshBasicMaterial({ color: '#4ade80' }),
       // Scenery materials
       woodTrunk: new THREE.MeshStandardMaterial({ color: '#593d2b', roughness: 0.9 }),
       sakuraLeaf: new THREE.MeshStandardMaterial({ color: '#e39cb2', roughness: 0.78 }),
@@ -252,13 +352,13 @@ export class Board3DRenderer {
     };
   }
 
-  _getSignMaterial(code, label, accentHex) {
-    const key = `${code}_${label}_${accentHex}`;
+  _getSignMaterial(code, isEnd, accentHex) {
+    const key = `${code}_${isEnd ? 'END' : 'START'}_${accentHex}`;
     if (!this.signTextureCache.has(key)) {
-      const tex = createStationSignTexture(code, label, accentHex);
+      const tex = createStationSignTexture(code, isEnd, accentHex);
       this.signTextureCache.set(
         key,
-        new THREE.MeshBasicMaterial({ map: tex, transparent: false })
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: true })
       );
     }
     return this.signTextureCache.get(key);
@@ -292,7 +392,6 @@ export class Board3DRenderer {
         const tileGroup = new THREE.Group();
         tileGroup.position.set(wx, 0, wz);
 
-        // Ground or water substrate
         if (tile.isWater) {
           const waterMesh = new THREE.Mesh(this.geo.waterCell, this.materials.water);
           waterMesh.position.y = -0.04;
@@ -312,9 +411,10 @@ export class Board3DRenderer {
           tile,
           tileGroup,
           rotGroup: null,
-          glowBranches: [], // { basePorts: [a, b], mesh }
+          glowBranches: [],
           switchLamp: null,
-          beaconRing: null,
+          beaconRings: [],
+          crownStar: null,
           waypointGem: null,
         };
 
@@ -322,8 +422,10 @@ export class Board3DRenderer {
           if (tile.sceneryKind && tile.sceneryKind !== 'river_bank') {
             this._addScenery3D(tileGroup, tile.sceneryKind, x, y);
           }
-        } else if (tile.type === TILE_TYPE.START || tile.type === TILE_TYPE.END) {
-          this._addStation3D(tileGroup, tile, entry, board.trainCount > 1);
+        } else if (tile.type === TILE_TYPE.START) {
+          this._addStartDepot3D(tileGroup, tile, entry);
+        } else if (tile.type === TILE_TYPE.END) {
+          this._addEndTerminal3D(tileGroup, tile, entry);
         } else {
           this._addTrackTile3D(tileGroup, tile, entry);
         }
@@ -377,7 +479,7 @@ export class Board3DRenderer {
     rR.castShadow = true;
     g.add(rR);
 
-    const glow = new THREE.Mesh(this.geo.straightGlow, this.materials.glowLine0);
+    const glow = new THREE.Mesh(this.geo.straightGlow, this.lineGlowMats[0]);
     glow.position.y = 0.178;
     glow.visible = false;
     g.add(glow);
@@ -414,7 +516,7 @@ export class Board3DRenderer {
     rOut.castShadow = true;
     g.add(rOut);
 
-    const glow = new THREE.Mesh(this.geo.curveGlow, this.materials.glowLine0);
+    const glow = new THREE.Mesh(this.geo.curveGlow, this.lineGlowMats[0]);
     glow.position.y = 0.172;
     glow.visible = false;
     g.add(glow);
@@ -429,7 +531,6 @@ export class Board3DRenderer {
     rotGroup.rotation.y = -tile.currentAngle;
     entry.rotGroup = rotGroup;
 
-    // Subtle stone/architectural tile plinth for non-bridge track blocks
     if (!tile.isBridge) {
       const base = new THREE.Mesh(this.geo.plinthBase, this.materials.plinthBase);
       base.position.y = 0.06;
@@ -455,12 +556,10 @@ export class Board3DRenderer {
       const horiz = this._addStraightSegment(rotGroup, entry.glowBranches, [DIR.EAST, DIR.WEST], false);
       horiz.rotation.y = -Math.PI / 2;
     } else if (tile.type === TILE_TYPE.TEE) {
-      // 3-way branch turnout: N-S main line + N-E branch + S-E branch + switch stand lever!
       this._addStraightSegment(rotGroup, entry.glowBranches, [DIR.NORTH, DIR.SOUTH], false);
       this._addCurveSegment(rotGroup, entry.glowBranches, [DIR.NORTH, DIR.EAST], 0);
       this._addCurveSegment(rotGroup, entry.glowBranches, [DIR.EAST, DIR.SOUTH], 1);
 
-      // Realistic model-railway switch stand on the West shoulder
       const box = new THREE.Mesh(this.geo.switchBox, this.materials.switchMetal);
       box.position.set(-0.34, 0.17, 0);
       box.castShadow = true;
@@ -473,7 +572,6 @@ export class Board3DRenderer {
       rotGroup.add(lamp);
       entry.switchLamp = lamp;
     } else if (tile.type === TILE_TYPE.FOUR_WAY) {
-      // Grand union 4-way switch hub
       this._addStraightSegment(rotGroup, entry.glowBranches, [DIR.NORTH, DIR.SOUTH], false);
       const horiz = this._addStraightSegment(rotGroup, entry.glowBranches, [DIR.EAST, DIR.WEST], false);
       horiz.rotation.y = -Math.PI / 2;
@@ -490,7 +588,6 @@ export class Board3DRenderer {
 
     tileGroup.add(rotGroup);
 
-    // Optional waypoint golden crystal marker mounted at corner
     if (tile.isWaypoint) {
       const wpGroup = new THREE.Group();
       wpGroup.position.set(-0.33, 0.15, -0.33);
@@ -506,86 +603,184 @@ export class Board3DRenderer {
     }
   }
 
-  _addStation3D(tileGroup, tile, entry, showLineCode) {
-    const isEnd = tile.type === TILE_TYPE.END;
-    const dir = isEnd ? tile.entryDir : tile.exitDir;
-    const tIdx = tile.trainIndex ?? 0;
-    const lineCfg = TRAIN_LINE_COLORS[tIdx] || TRAIN_LINE_COLORS[0];
-    const roofMat = tIdx === 1 ? this.materials.line1Accent : this.materials.line0Accent;
-
-    // Track stub exiting center toward `dir`
+  _addTrackStub(tileGroup, dir, tIdx) {
     const stubGroup = new THREE.Group();
     stubGroup.rotation.y = -dir * (Math.PI / 2);
 
     const ballast = new THREE.Mesh(this.geo.stubBallast, this.materials.ballast);
-    ballast.position.set(0, 0.1, -0.25);
+    ballast.position.set(0, 0.125, -0.25);
     stubGroup.add(ballast);
 
     for (let i = 0; i < 3; i += 1) {
       const sl = new THREE.Mesh(this.geo.straightSleeper, this.materials.sleeper);
-      sl.position.set(0, 0.13, -0.14 - i * 0.15);
+      sl.position.set(0, 0.155, -0.14 - i * 0.15);
       stubGroup.add(sl);
     }
 
     const rL = new THREE.Mesh(this.geo.stubRail, this.materials.railSteel);
-    rL.position.set(-0.14, 0.156, -0.25);
+    rL.position.set(-0.14, 0.18, -0.25);
     stubGroup.add(rL);
     const rR = new THREE.Mesh(this.geo.stubRail, this.materials.railSteel);
-    rR.position.set(0.14, 0.156, -0.25);
+    rR.position.set(0.14, 0.18, -0.25);
     stubGroup.add(rR);
 
-    const glow = new THREE.Mesh(this.geo.stubGlow, tIdx === 1 ? this.materials.glowLine1 : this.materials.glowLine0);
-    glow.position.set(0, 0.148, -0.25);
-    glow.visible = true;
+    const glow = new THREE.Mesh(
+      this.geo.stubGlow,
+      this.lineGlowMats[tIdx % this.lineGlowMats.length]
+    );
+    glow.position.set(0, 0.172, -0.25);
     stubGroup.add(glow);
     tileGroup.add(stubGroup);
+  }
 
-    // Station architectural depot slightly offset behind the track port
+  /**
+   * START station: Industrial Arched Train Depot + Signal Gantry + Crisp WHITE "▶ N 出發" Plaque.
+   * Portal cleanly faces EAST, WEST, or SOUTH (never facing away from camera).
+   */
+  _addStartDepot3D(tileGroup, tile, entry) {
+    const dir = tile.exitDir;
+    const tIdx = (tile.trainIndex ?? 0) % TRAIN_LINE_COLORS.length;
+    const lineCfg = TRAIN_LINE_COLORS[tIdx];
+    const lineMat = this.lineAccentMats[tIdx];
+
+    // Charcoal industrial depot pad
+    const pad = new THREE.Mesh(this.geo.startPad, this.materials.depotDark);
+    pad.position.y = 0.08;
+    pad.receiveShadow = true;
+    tileGroup.add(pad);
+
+    this._addTrackStub(tileGroup, dir, tIdx);
+
+    // Depot structure oriented along `dir` (local -Z points toward `exitDir`)
+    const shedGroup = new THREE.Group();
+    shedGroup.rotation.y = -dir * (Math.PI / 2);
+
+    // Arched metal train shed sitting on the back half (z = +0.12), opening toward -Z (exitDir)
+    const lowerWall = new THREE.Mesh(this.geo.startWall, this.materials.depotMetal);
+    lowerWall.position.set(0, 0.2, 0.12);
+    lowerWall.castShadow = true;
+    lowerWall.receiveShadow = true;
+    shedGroup.add(lowerWall);
+
+    const arch = new THREE.Mesh(this.geo.startArch, lineMat);
+    arch.rotation.set(-Math.PI / 2, 0, 0);
+    arch.position.set(0, 0.29, 0.12);
+    arch.castShadow = true;
+    shedGroup.add(arch);
+
+    // Dark tunnel opening facing exitDir (-Z)
+    const portal = new THREE.Mesh(this.geo.startPortal, this.materials.portalDark);
+    portal.position.set(0, 0.24, -0.14);
+    shedGroup.add(portal);
+
+    // Trackside overhead departure signal gantry right in front of the shed
+    const postL = new THREE.Mesh(this.geo.gantryPost, this.materials.depotMetal);
+    postL.position.set(-0.26, 0.31, -0.34);
+    const postR = new THREE.Mesh(this.geo.gantryPost, this.materials.depotMetal);
+    postR.position.set(0.26, 0.31, -0.34);
+    const beam = new THREE.Mesh(this.geo.gantryBeam, lineMat);
+    beam.position.set(0, 0.5, -0.34);
+    shedGroup.add(postL, postR, beam);
+
+    tileGroup.add(shedGroup);
+
+    // Crisp WHITE signboard "▶ N 出發" facing camera cleanly
+    const signMat = this._getSignMaterial(lineCfg.code, false, lineCfg.hex);
+    const sign = new THREE.Mesh(this.geo.signBoard, signMat);
+    const signScale = this.currentBoard && this.currentBoard.cols >= 14 ? 1.48 : 1.12;
+    sign.scale.setScalar(signScale);
+    sign.position.set(0, 0.78 + (signScale - 1) * 0.22, 0);
+    tileGroup.add(sign);
+    this.stationSigns.push(sign);
+  }
+
+  /**
+   * END station: Tall Grand Home Clock-Tower Terminal + Double Pulsing Beacon Rings + Spinning Crown Star
+   * + Vivid SOLID-COLOR GOLD-FRAMED "🏠 N 終點" Plaque — unmistakable from START even on 20x20 5-train maps!
+   */
+  _addEndTerminal3D(tileGroup, tile, entry) {
+    const dir = tile.entryDir;
+    const tIdx = (tile.trainIndex ?? 0) % TRAIN_LINE_COLORS.length;
+    const lineCfg = TRAIN_LINE_COLORS[tIdx];
+    const lineMat = this.lineAccentMats[tIdx];
+    const beaconMat = this.lineBeaconMats[tIdx];
+
+    // Warm grand plaza foundation
+    const plaza = new THREE.Mesh(this.geo.endPlaza, this.materials.endPlazaGold);
+    plaza.position.y = 0.08;
+    plaza.receiveShadow = true;
+    tileGroup.add(plaza);
+
+    this._addTrackStub(tileGroup, dir, tIdx);
+
+    // Double concentric pulsing ground beacon rings
+    const innerRing = new THREE.Mesh(this.geo.beaconInner, beaconMat);
+    innerRing.rotation.x = -Math.PI / 2;
+    innerRing.position.y = 0.135;
+    tileGroup.add(innerRing);
+
+    const outerRing = new THREE.Mesh(this.geo.beaconOuter, beaconMat);
+    outerRing.rotation.x = -Math.PI / 2;
+    outerRing.position.y = 0.133;
+    tileGroup.add(outerRing);
+
+    entry.beaconRings.push(innerRing, outerRing);
+    this.animatedProps.push({ kind: 'pulse', mesh: outerRing });
+
+    // Grand Terminal Hall + Tall Iconic Clock Tower Spire offset behind the entry portal
     const bldg = new THREE.Group();
-    bldg.position.set(-DIR_DX[dir] * 0.14, 0.08, -DIR_DY[dir] * 0.14);
+    bldg.position.set(-DIR_DX[dir] * 0.14, 0.12, -DIR_DY[dir] * 0.14);
 
-    const hall = new THREE.Mesh(this.geo.stationHall, this.materials.stationWall);
+    const hall = new THREE.Mesh(this.geo.endHall, this.materials.stationWall);
     hall.position.y = 0.17;
     hall.castShadow = true;
     hall.receiveShadow = true;
     bldg.add(hall);
 
-    const roof = new THREE.Mesh(this.geo.stationRoof, roofMat);
-    roof.position.y = 0.38;
+    const roof = new THREE.Mesh(this.geo.endRoof, lineMat);
+    roof.position.y = 0.46;
+    roof.rotation.y = Math.PI / 4;
     roof.castShadow = true;
     bldg.add(roof);
 
-    // Warm window strips on front/back
-    const winGeo = new THREE.BoxGeometry(0.42, 0.1, 0.44);
-    const win = new THREE.Mesh(winGeo, this.materials.stationWin);
-    win.position.y = 0.16;
+    // Warm lit terminal windows
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.46), this.materials.stationWin);
+    win.position.y = 0.17;
     bldg.add(win);
 
-    // Crisp angled signboard facing camera so player immediately reads "1 出發" / "1 屋企" / "2 出發" / "2 屋企"
-    const signLabel = isEnd ? '屋企' : '出發';
-    const signCode = showLineCode ? lineCfg.code : isEnd ? '終' : '起';
-    const signMat = this._getSignMaterial(signCode, signLabel, lineCfg.hex);
-    const sign = new THREE.Mesh(this.geo.signBoard, signMat);
-    const signScale = this.currentBoard && this.currentBoard.cols >= 14 ? 1.45 : 1.08;
-    sign.scale.setScalar(signScale);
-    sign.position.set(0, 0.72 * signScale * 0.85, 0);
-    bldg.add(sign);
-    this.stationSigns.push(sign);
+    // Tall Clock Tower Spire rising prominently above the skyline
+    const shaft = new THREE.Mesh(this.geo.endTowerShaft, this.materials.stationWall);
+    shaft.position.set(0, 0.56, 0);
+    shaft.castShadow = true;
+    bldg.add(shaft);
+
+    const clockBand = new THREE.Mesh(this.geo.endClockBand, this.materials.stationWin);
+    clockBand.position.set(0, 0.76, 0);
+    bldg.add(clockBand);
+
+    const spire = new THREE.Mesh(this.geo.endTowerSpire, lineMat);
+    spire.position.set(0, 1.08, 0);
+    spire.rotation.y = Math.PI / 4;
+    spire.castShadow = true;
+    bldg.add(spire);
+
+    // Spinning golden beacon crystal crowning the spire (turns emerald when solved!)
+    const star = new THREE.Mesh(this.geo.endCrownStar, this.materials.goldStar);
+    star.position.set(0, 1.34, 0);
+    bldg.add(star);
+    entry.crownStar = star;
+    this.animatedProps.push({ kind: 'spin', mesh: star, speed: 2.4 });
 
     tileGroup.add(bldg);
 
-    // Glowing architectural ground ring under destination stations
-    const beacon = new THREE.Mesh(
-      this.geo.beaconRing,
-      tIdx === 1 ? this.materials.beaconLine1 : this.materials.beaconLine0
-    );
-    beacon.rotation.x = -Math.PI / 2;
-    beacon.position.y = 0.075;
-    tileGroup.add(beacon);
-    entry.beaconRing = beacon;
-    if (isEnd) {
-      this.animatedProps.push({ kind: 'pulse', mesh: beacon });
-    }
+    // Vivid colored gold-framed signboard "🏠 N 終點" positioned high beside the spire
+    const signMat = this._getSignMaterial(lineCfg.code, true, lineCfg.hex);
+    const sign = new THREE.Mesh(this.geo.signBoard, signMat);
+    const signScale = this.currentBoard && this.currentBoard.cols >= 14 ? 1.58 : 1.18;
+    sign.scale.setScalar(signScale);
+    sign.position.set(0, 1.54 + (signScale - 1) * 0.28, 0);
+    tileGroup.add(sign);
+    this.stationSigns.push(sign);
   }
 
   _addScenery3D(tileGroup, kind, gx, gy) {
@@ -598,12 +793,7 @@ export class Board3DRenderer {
       case 'sakura':
       case 'bauhinia':
       case 'oak': {
-        const leafMat =
-          kind === 'sakura'
-            ? this.materials.sakuraLeaf
-            : kind === 'bauhinia'
-              ? this.materials.sakuraLeaf
-              : this.materials.oakGreen;
+        const leafMat = kind === 'oak' ? this.materials.oakGreen : this.materials.sakuraLeaf;
         const count = seed > 0.45 ? 2 : 1;
         for (let i = 0; i < count; i += 1) {
           const ox = count === 2 ? (i === 0 ? -0.18 : 0.17) : 0;
@@ -647,18 +837,18 @@ export class Board3DRenderer {
         break;
       }
       case 'torii': {
-        const postGeo = new THREE.CylinderGeometry(0.036, 0.042, 0.56, 6);
+        const postGeo = new THREE.CylinderGeometry(0.036, 0.042, 0.52, 6);
         const pL = new THREE.Mesh(postGeo, this.materials.toriiRed);
-        pL.position.set(-0.22, 0.28, 0);
+        pL.position.set(-0.22, 0.26, 0);
         pL.castShadow = true;
         const pR = new THREE.Mesh(postGeo, this.materials.toriiRed);
-        pR.position.set(0.22, 0.28, 0);
+        pR.position.set(0.22, 0.26, 0);
         pR.castShadow = true;
-        const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.07, 0.1), this.materials.toriiRed);
-        topBar.position.set(0, 0.56, 0);
+        const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.07, 0.1), this.materials.toriiRed);
+        topBar.position.set(0, 0.52, 0);
         topBar.castShadow = true;
-        const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.05, 0.07), this.materials.toriiRed);
-        midBar.position.set(0, 0.44, 0);
+        const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.05, 0.07), this.materials.toriiRed);
+        midBar.position.set(0, 0.4, 0);
         g.add(pL, pR, topBar, midBar);
         break;
       }
@@ -679,16 +869,16 @@ export class Board3DRenderer {
         for (let tier = 0; tier < 3; tier += 1) {
           const s = 1 - tier * 0.2;
           const body = new THREE.Mesh(
-            new THREE.BoxGeometry(0.32 * s, 0.16, 0.32 * s),
+            new THREE.BoxGeometry(0.32 * s, 0.15, 0.32 * s),
             this.materials.stoneLight
           );
-          body.position.y = 0.08 + tier * 0.22;
+          body.position.y = 0.08 + tier * 0.21;
           body.castShadow = true;
           const roof = new THREE.Mesh(
             new THREE.ConeGeometry(0.32 * s, 0.1, 4),
             this.materials.toriiRed
           );
-          roof.position.y = 0.2 + tier * 0.22;
+          roof.position.y = 0.19 + tier * 0.21;
           roof.rotation.y = Math.PI / 4;
           roof.castShadow = true;
           g.add(body, roof);
@@ -697,14 +887,14 @@ export class Board3DRenderer {
       }
       case 'big_ben': {
         const shaft = new THREE.Mesh(this.geo.towerTall, this.materials.stoneLight);
-        shaft.position.y = 0.42;
+        shaft.position.y = 0.36;
         shaft.castShadow = true;
-        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 4), this.materials.stoneDark);
-        spire.position.y = 1.01;
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.28, 4), this.materials.stoneDark);
+        spire.position.y = 0.86;
         spire.rotation.y = Math.PI / 4;
         spire.castShadow = true;
-        const clock = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.26), this.materials.stationWin);
-        clock.position.y = 0.68;
+        const clock = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.13, 0.26), this.materials.stationWin);
+        clock.position.y = 0.58;
         g.add(shaft, spire, clock);
         break;
       }
@@ -717,8 +907,7 @@ export class Board3DRenderer {
             : kind === 'chalet'
               ? this.materials.chaletWood
               : this.materials.stoneLight;
-        const roofMat =
-          kind === 'chalet' ? this.materials.snowWhite : this.materials.stoneDark;
+        const roofMat = kind === 'chalet' ? this.materials.snowWhite : this.materials.stoneDark;
         const body = new THREE.Mesh(this.geo.houseBody, bodyMat);
         body.position.y = 0.16;
         body.castShadow = true;
@@ -731,26 +920,26 @@ export class Board3DRenderer {
         break;
       }
       case 'eiffel': {
-        const lower = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.56, 4), this.materials.stoneDark);
-        lower.position.y = 0.28;
+        const lower = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.5, 4), this.materials.stoneDark);
+        lower.position.y = 0.25;
         lower.rotation.y = Math.PI / 4;
         lower.castShadow = true;
-        const upper = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.58, 4), this.materials.stoneDark);
-        upper.position.y = 0.72;
+        const upper = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.5, 4), this.materials.stoneDark);
+        upper.position.y = 0.64;
         upper.rotation.y = Math.PI / 4;
         upper.castShadow = true;
         g.add(lower, upper);
         break;
       }
       case 'windmill': {
-        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.56, 8), this.materials.stoneLight);
-        body.position.y = 0.28;
+        const body = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.54, 8), this.materials.stoneLight);
+        body.position.y = 0.27;
         body.castShadow = true;
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.16, 8), this.materials.stoneDark);
-        cap.position.y = 0.64;
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.15, 8), this.materials.stoneDark);
+        cap.position.y = 0.62;
         const rotor = new THREE.Group();
-        rotor.position.set(0, 0.46, 0.16);
-        const bladeGeo = new THREE.BoxGeometry(0.05, 0.46, 0.02);
+        rotor.position.set(0, 0.45, 0.16);
+        const bladeGeo = new THREE.BoxGeometry(0.05, 0.44, 0.02);
         const b1 = new THREE.Mesh(bladeGeo, this.materials.chaletWood);
         const b2 = new THREE.Mesh(bladeGeo, this.materials.chaletWood);
         b2.rotation.z = Math.PI / 2;
@@ -802,10 +991,10 @@ export class Board3DRenderer {
       }
       case 'harbour_tower': {
         const t1 = new THREE.Mesh(this.geo.towerTall, this.materials.glassTower);
-        t1.position.set(-0.14, 0.42, -0.08);
+        t1.position.set(-0.14, 0.36, -0.08);
         t1.castShadow = true;
         const t2 = new THREE.Mesh(this.geo.towerMid, this.materials.glassTowerAlt);
-        t2.position.set(0.16, 0.29, 0.12);
+        t2.position.set(0.16, 0.25, 0.12);
         t2.castShadow = true;
         g.add(t1, t2);
         break;
@@ -861,7 +1050,6 @@ export class Board3DRenderer {
       cursor.add(m);
     };
 
-    // 4 architectural L-brackets around the selected tile
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         addBar(sx * (offset - cornerLen / 2), sz * offset, cornerLen, thick);
@@ -873,10 +1061,6 @@ export class Board3DRenderer {
     this.root.add(cursor);
   }
 
-  /**
-   * Synchronize smooth tile rotation angles, energized branch glow strips,
-   * station arrival beacons, animated props, and 3D cursor position each frame.
-   */
   update(dt, timeSec, evalResult, cursor, phase, camera = null) {
     if (!this.currentBoard) return;
     const { cols, rows } = this.currentBoard;
@@ -900,7 +1084,6 @@ export class Board3DRenderer {
         }
         entry.rotGroup.rotation.y = -tile.currentAngle;
 
-        // Subtle tactile elevation when tile is selected during puzzle phase
         const selected =
           phase === 'PUZZLE' &&
           cursor.active &&
@@ -910,7 +1093,6 @@ export class Board3DRenderer {
         const targetY = selected ? 0.055 : 0;
         entry.rotGroup.position.y += (targetY - entry.rotGroup.position.y) * lerpAlpha;
 
-        // Update glow strips per track branch
         let anyLit = false;
         const rot = tile.rotation;
         for (const br of entry.glowBranches) {
@@ -924,11 +1106,12 @@ export class Board3DRenderer {
             anyLit = true;
           } else if (evalResult.energizedPairs?.has(pairKey)) {
             const owners = evalResult.pairOwnerMap?.get(pairKey);
+            let chosenIdx = 0;
+            if (owners && owners.size > 0) {
+              chosenIdx = owners.values().next().value % this.lineGlowMats.length;
+            }
             br.mesh.visible = true;
-            br.mesh.material =
-              owners && owners.has(1) && !owners.has(0)
-                ? this.materials.glowLine1
-                : this.materials.glowLine0;
+            br.mesh.material = this.lineGlowMats[chosenIdx];
             anyLit = true;
           } else {
             br.mesh.visible = false;
@@ -942,18 +1125,21 @@ export class Board3DRenderer {
         }
       }
 
-      if (entry.beaconRing && tile.type === TILE_TYPE.END) {
+      if (tile.type === TILE_TYPE.END) {
+        const tIdx = (tile.trainIndex ?? 0) % this.lineBeaconMats.length;
         const trainEval = evalResult.trains?.find((t) => t.trainIndex === (tile.trainIndex ?? 0));
-        if (trainEval?.isSolved) {
-          entry.beaconRing.material = this.materials.beaconSolved;
-        } else {
-          entry.beaconRing.material =
-            (tile.trainIndex ?? 0) === 1 ? this.materials.beaconLine1 : this.materials.beaconLine0;
+        const solved = Boolean(trainEval?.isSolved);
+        for (const ring of entry.beaconRings) {
+          ring.material = solved ? this.materials.beaconSolved : this.lineBeaconMats[tIdx];
+        }
+        if (entry.crownStar) {
+          entry.crownStar.material = solved
+            ? this.materials.goldStarSolved
+            : this.materials.goldStar;
         }
       }
     }
 
-    // Animate scenic props
     for (const prop of this.animatedProps) {
       if (prop.kind === 'windmill') {
         prop.mesh.rotation.z -= prop.speed * dt;
@@ -962,12 +1148,11 @@ export class Board3DRenderer {
       } else if (prop.kind === 'bob') {
         prop.mesh.position.y = prop.baseY + Math.sin(timeSec * 2.4) * 0.025;
       } else if (prop.kind === 'pulse') {
-        const s = 1 + Math.sin(timeSec * 3.8) * 0.06;
+        const s = 1 + Math.sin(timeSec * 4.2) * 0.09;
         prop.mesh.scale.set(s, s, 1);
       }
     }
 
-    // Update 3D cursor bracket
     if (this.cursorMesh) {
       this.cursorMesh.visible = Boolean(cursor.active && phase === 'PUZZLE');
       if (this.cursorMesh.visible) {
