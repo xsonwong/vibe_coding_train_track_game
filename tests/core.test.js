@@ -18,6 +18,7 @@ import {
   detectRisingButtons,
   extractGamepadNavDirection,
 } from '../src/input/inputManager.js';
+import { SoundEngine } from '../src/audio/soundEngine.js';
 
 test('rotateDir and getRotatedConnections map ports clockwise consistently', () => {
   assert.equal(rotateDir(DIR.NORTH, 0), DIR.NORTH);
@@ -208,4 +209,73 @@ test('detectRisingButtons triggers only on fresh button presses', () => {
     })),
   };
   assert.deepEqual(detectRisingButtons(padFrame3, prev), [XBOX_BUTTON.X]);
+});
+
+test('SoundEngine schedules classical music and triggers all train SFX without errors', () => {
+  const prevWindow = globalThis.window;
+  const makeParam = (val = 1) => ({
+    value: val,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+    setTargetAtTime() {},
+  });
+  class MockAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    resume() {
+      this.state = 'running';
+      return Promise.resolve();
+    }
+    createGain() {
+      return { gain: makeParam(1), connect() {} };
+    }
+    createDynamicsCompressor() {
+      return { threshold: makeParam(), knee: makeParam(), ratio: makeParam(), connect() {} };
+    }
+    createBiquadFilter() {
+      return { type: 'lowpass', frequency: makeParam(1000), connect() {} };
+    }
+    createDelay() {
+      return { delayTime: makeParam(0.2), connect() {} };
+    }
+    createOscillator() {
+      return {
+        type: 'sine',
+        frequency: makeParam(440),
+        connect() {},
+        start() {},
+        stop() {},
+      };
+    }
+  }
+
+  globalThis.window = {
+    AudioContext: MockAudioContext,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  };
+
+  try {
+    const sound = new SoundEngine();
+    sound.unlockAndStartMusic();
+    sound.ctx.currentTime = 0.5;
+    sound._scheduleMusicLookahead();
+    sound.playRotateClick(3);
+    sound.playHintChime();
+    sound.playRouteConnected();
+    for (const trainType of ['shinkansen', 'steam', 'glacier', 'tgv', 'diesel', 'harbour']) {
+      sound.ctx.currentTime += 0.3;
+      sound.playTrainWhistle(trainType);
+      sound.playChugTick(trainType);
+    }
+    sound.playArrivalCelebration();
+    sound.stopMusic();
+    assert.equal(sound.isPlayingMusic, false);
+  } finally {
+    globalThis.window = prevWindow;
+  }
 });

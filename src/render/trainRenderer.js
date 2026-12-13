@@ -363,19 +363,34 @@ export function drawTrainOnSpline(ctx, spline, headDist, cellSize, theme, offset
   const carLen = Math.max(24, cellSize * 0.44);
   const carWid = Math.max(14, cellSize * 0.25);
   const spacing = carLen * 1.12;
+  const emergeThreshold = -carLen * 0.15;
 
-  const headPose = spline.sampleAtDistance(headDist);
-  const car1Pose = spline.sampleAtDistance(headDist - spacing);
-  const car2Pose = spline.sampleAtDistance(headDist - spacing * 2);
+  const distHead = headDist;
+  const distCar1 = headDist - spacing;
+  const distCar2 = headDist - spacing * 2;
+
+  const headPose = spline.sampleAtDistance(distHead);
+  const showCar1 = distCar1 >= emergeThreshold;
+  const showCar2 = distCar2 >= emergeThreshold;
+  const car1Pose = showCar1 ? spline.sampleAtDistance(distCar1) : null;
+  const car2Pose = showCar2 ? spline.sampleAtDistance(distCar2) : null;
 
   ctx.save();
   ctx.translate(offsetX, offsetY);
 
-  drawCoupler(ctx, car2Pose, car1Pose);
-  drawCoupler(ctx, car1Pose, headPose);
+  if (car1Pose && car2Pose) {
+    drawCoupler(ctx, car2Pose, car1Pose);
+  }
+  if (car1Pose) {
+    drawCoupler(ctx, car1Pose, headPose);
+  }
 
-  drawSingleCar(ctx, car2Pose, 'car2', carLen * 0.92, carWid * 0.94, theme, headDist);
-  drawSingleCar(ctx, car1Pose, 'car1', carLen * 0.94, carWid * 0.96, theme, headDist);
+  if (car2Pose) {
+    drawSingleCar(ctx, car2Pose, 'car2', carLen * 0.92, carWid * 0.94, theme, headDist);
+  }
+  if (car1Pose) {
+    drawSingleCar(ctx, car1Pose, 'car1', carLen * 0.94, carWid * 0.96, theme, headDist);
+  }
   drawSingleCar(ctx, headPose, 'head', carLen, carWid, theme, headDist);
 
   ctx.restore();

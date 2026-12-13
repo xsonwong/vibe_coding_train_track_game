@@ -460,7 +460,10 @@ class WorldRailGame {
     this.clearDomFocusHighlight();
     this.spline = buildTrainSpline(this.evalResult.routeSteps, this.layout.cellSize);
     this.lastSplineCellSize = this.layout.cellSize;
-    this.trainFraction = 0;
+    this.trainFraction =
+      this.spline.totalLength > 0
+        ? Math.min(0.12, (this.layout.cellSize * 0.18) / this.spline.totalLength)
+        : 0;
     this.boostTimer = 0;
     this.smokeTimer = 0;
 
@@ -813,63 +816,67 @@ class WorldRailGame {
   }
 
   loop(nowMs) {
-    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
-    this.lastFrameMs = nowMs;
-    const timeSec = nowMs / 1000;
+    try {
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+      this.lastFrameMs = nowMs;
+      const timeSec = nowMs / 1000;
 
-    this.input.poll(nowMs);
+      this.input.poll(nowMs);
 
-    if (this.board) {
-      // Smoothly animate rotating tiles
-      const lerpAlpha = 1 - Math.exp(-18 * dt);
-      for (let y = 0; y < this.board.rows; y += 1) {
-        for (let x = 0; x < this.board.cols; x += 1) {
-          const tile = this.board.grid[y][x];
-          if (!tile) continue;
-          const diff = tile.targetAngle - tile.currentAngle;
-          if (Math.abs(diff) < 0.002) {
-            tile.currentAngle = tile.targetAngle;
-          } else {
-            tile.currentAngle += diff * lerpAlpha;
+      if (this.board) {
+        // Smoothly animate rotating tiles
+        const lerpAlpha = 1 - Math.exp(-18 * dt);
+        for (let y = 0; y < this.board.rows; y += 1) {
+          for (let x = 0; x < this.board.cols; x += 1) {
+            const tile = this.board.grid[y][x];
+            if (!tile) continue;
+            const diff = tile.targetAngle - tile.currentAngle;
+            if (Math.abs(diff) < 0.002) {
+              tile.currentAngle = tile.targetAngle;
+            } else {
+              tile.currentAngle += diff * lerpAlpha;
+            }
+            if (tile.pulseTime > 0) {
+              tile.pulseTime = Math.max(0, tile.pulseTime - dt * 3);
+            }
           }
-          if (tile.pulseTime > 0) {
-            tile.pulseTime = Math.max(0, tile.pulseTime - dt * 3);
+        }
+
+        this.effects.update(dt, this.board.theme);
+
+        if (this.phase === 'RUNNING' && this.spline && this.spline.totalLength > 0) {
+          if (this.boostTimer > 0) {
+            this.boostTimer = Math.max(0, this.boostTimer - dt);
+          }
+          const speedMultiplier = this.boostTimer > 0 ? 1.85 : 1.0;
+          const speedPxPerSec = this.layout.cellSize * 1.48 * speedMultiplier;
+          this.trainFraction = Math.min(
+            1,
+            this.trainFraction + (speedPxPerSec * dt) / this.spline.totalLength
+          );
+          this.sound.playChugTick(this.board.theme.trainType);
+
+          if (this.trainFraction >= 1) {
+            this.completeTrainArrival();
           }
         }
-      }
 
-      this.effects.update(dt, this.board.theme);
-
-      if (this.phase === 'RUNNING' && this.spline && this.spline.totalLength > 0) {
-        if (this.boostTimer > 0) {
-          this.boostTimer = Math.max(0, this.boostTimer - dt);
+        if (this.phase === 'ARRIVED' && this.state.autoAdvance && this.dom.passportModal.hidden) {
+          this.autoNextRemaining = Math.max(0, this.autoNextRemaining - dt);
+          const pct = (this.autoNextRemaining / AUTO_NEXT_DURATION_SEC) * 100;
+          this.dom.countdownFill.style.width = `${pct.toFixed(1)}%`;
+          if (this.autoNextRemaining <= 0) {
+            this.advanceToNextLevel();
+          }
         }
-        const speedMultiplier = this.boostTimer > 0 ? 1.85 : 1.0;
-        const speedPxPerSec = this.layout.cellSize * 1.48 * speedMultiplier;
-        this.trainFraction = Math.min(
-          1,
-          this.trainFraction + (speedPxPerSec * dt) / this.spline.totalLength
-        );
-        this.sound.playChugTick(this.board.theme.trainType);
 
-        if (this.trainFraction >= 1) {
-          this.completeTrainArrival();
-        }
+        this.renderScene(dt, timeSec);
       }
-
-      if (this.phase === 'ARRIVED' && this.state.autoAdvance && this.dom.passportModal.hidden) {
-        this.autoNextRemaining = Math.max(0, this.autoNextRemaining - dt);
-        const pct = (this.autoNextRemaining / AUTO_NEXT_DURATION_SEC) * 100;
-        this.dom.countdownFill.style.width = `${pct.toFixed(1)}%`;
-        if (this.autoNextRemaining <= 0) {
-          this.advanceToNextLevel();
-        }
-      }
-
-      this.renderScene(dt, timeSec);
+    } catch (err) {
+      console.error('Game loop error:', err);
+    } finally {
+      window.requestAnimationFrame(this._loop);
     }
-
-    window.requestAnimationFrame(this._loop);
   }
 
   renderScene(dt, timeSec) {

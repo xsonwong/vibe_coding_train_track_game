@@ -55,3 +55,11 @@
   > 我想整一隻遊戲好似 trainlax 咁, 主要係透過旋轉一格格嘅路軌, 令到火車可以去到車站, 但係我想隨機生成無限關卡, 可以俾小朋友一直玩, 同埋可以有唔同國家嘅火車, 唔同城市唔同場景, 背景音樂係古典音樂, 目標喺xbox 嘅edge 可以用手制玩, 又或者喺電腦用keyboard and mouse 玩都得
   >
   > 每一個commit , 都將對應嘅prompt 都記低, 亦都要生成計劃書嘅markdown 先開工
+
+### Commit 6 — 修復火車行駛音效錯誤並最佳化車廂出站與介面細節
+- **階段說明**：修復 `SoundEngine.playChugTick` 缺少 `ctx` 宣告導致火車開動時中斷主迴圈的錯誤；為 `loop()` 加入 `try/finally` 保護並從待發位置平順加速；修正 `[hidden]` CSS 規則使無中途站關卡隱藏星星進度徽章；新增內嵌 SVG favicon 消除 404；最佳化 `drawTrainOnSpline` 讓後方車廂於發車後才依序從車站月台駛出；並於 `tests/core.test.js` 補強 `SoundEngine` 單元測試。
+- **交付檔案**：`src/audio/soundEngine.js`、`src/main.js`、`styles/main.css`、`index.html`、`src/render/trainRenderer.js`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 我想整一隻遊戲好似 trainlax 咁, 主要係透過旋轉一格格嘅路軌, 令到火車可以去到車站, 但係我想隨機生成無限關卡, 可以俾小朋友一直玩, 同埋可以有唔同國家嘅火車, 唔同城市唔同場景, 背景音樂係古典音樂, 目標喺xbox 嘅edge 可以用手制玩, 又或者喺電腦用keyboard and mouse 玩都得
+  >
+  > 每一個commit , 都將對應嘅prompt 都記低, 亦都要生成計劃書嘅markdown 先開工

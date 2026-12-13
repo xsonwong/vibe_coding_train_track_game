@@ -363,12 +363,14 @@ export class SoundEngine {
   }
 
   playChugTick(trainType = 'steam') {
-    if (!this.init() || this.muted || this.ctx.state !== 'running') return;
-    const now = this.ctx.currentTime;
+    if (!this.init() || this.muted) return;
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
     if (now - this.lastChugTime < 0.22) return;
     this.lastChugTime = now;
 
-    const osc = this.ctx.createOscillator();
+    const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
     const f = trainType === 'steam' ? 110 : 165;
