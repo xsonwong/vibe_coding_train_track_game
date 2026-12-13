@@ -1,5 +1,6 @@
 /**
- * Unified input layer for Xbox Edge Gamepad API, Keyboard, and Mouse/Touch.
+ * Unified input layer for Xbox Edge Gamepad API (including 3D camera right-stick pan/orbit & triggers zoom),
+ * Keyboard, and Mouse/Touch.
  */
 
 export const XBOX_BUTTON = Object.freeze({
@@ -22,11 +23,19 @@ export const XBOX_BUTTON = Object.freeze({
 });
 
 export const STICK_DEADZONE = 0.45;
+export const CAMERA_DEADZONE = 0.22;
 
 function isButtonDown(btn) {
   if (!btn) return false;
   if (typeof btn === 'number') return btn > 0.5;
   return Boolean(btn.pressed || (typeof btn.value === 'number' && btn.value > 0.5));
+}
+
+function getButtonValue(btn) {
+  if (!btn) return 0;
+  if (typeof btn === 'number') return btn;
+  if (typeof btn.value === 'number') return btn.value;
+  return btn.pressed ? 1 : 0;
 }
 
 /**
@@ -134,7 +143,7 @@ export class InputManager {
     return active;
   }
 
-  rumble(durationMs = 45, weakMagnitude = 0.16, strongMagnitude = 0.08) {
+  rumble(durationMs = 40, weakMagnitude = 0.14, strongMagnitude = 0.06) {
     try {
       const pads = this._getConnectedGamepads();
       const pad = pads.find((p) => p.index === this.activeGamepadIndex) || pads[0];
@@ -147,11 +156,11 @@ export class InputManager {
         }).catch(() => {});
       }
     } catch {
-      // Safe no-op on browsers/controllers without rumble support
+      // Safe no-op on devices without rumble
     }
   }
 
-  poll(nowMs) {
+  poll(nowMs, dt = 0.016) {
     const pads = this._getConnectedGamepads();
     const hasPad = pads.length > 0;
 
@@ -182,18 +191,39 @@ export class InputManager {
       this._dispatchGamepadButton(btnIdx);
     }
 
-    // 4-way navigation from D-pad / Left stick with smooth hold-repeat
+    // 4-way navigation from D-pad / Left stick with crisp hold-repeat for up to 20x20 grids
     const navDir = extractGamepadNavDirection(pad);
     if (!navDir) {
       this.navHoldState.dir = null;
     } else if (navDir !== this.navHoldState.dir) {
       this.handlers.onAnyUserGesture?.();
       this.navHoldState.dir = navDir;
-      this.navHoldState.nextRepeatAt = nowMs + 260;
+      this.navHoldState.nextRepeatAt = nowMs + 220;
       this.handlers.onNavigate?.(navDir);
     } else if (nowMs >= this.navHoldState.nextRepeatAt) {
-      this.navHoldState.nextRepeatAt = nowMs + 145;
+      this.navHoldState.nextRepeatAt = nowMs + 105;
       this.handlers.onNavigate?.(navDir);
+    }
+
+    // Continuous 3D camera controls via Right Stick (pan/orbit) and LT/RT triggers (zoom)
+    const rx = pad.axes?.[2] ?? 0;
+    const ry = pad.axes?.[3] ?? 0;
+    const lt = getButtonValue(pad.buttons?.[XBOX_BUTTON.LT]);
+    const rt = getButtonValue(pad.buttons?.[XBOX_BUTTON.RT]);
+
+    if (Math.abs(rx) > CAMERA_DEADZONE || Math.abs(ry) > CAMERA_DEADZONE) {
+      if (lt > 0.35 && rt < 0.25) {
+        // Hold LT + Right Stick to smoothly orbit/tilt 3D view
+        this.handlers.onCameraOrbit?.(rx * 1.9 * dt, ry * 1.2 * dt);
+      } else {
+        this.handlers.onCameraPan?.(rx, ry, dt);
+      }
+    } else if (lt > 0.15 || rt > 0.15) {
+      // RT zooms in, LT zooms out
+      const zoomDelta = (lt - rt) * 1.35 * dt;
+      if (Math.abs(zoomDelta) > 0.001) {
+        this.handlers.onCameraZoom?.(1 + zoomDelta);
+      }
     }
   }
 
@@ -203,7 +233,6 @@ export class InputManager {
         this.handlers.onPrimaryAction?.('gamepad');
         break;
       case XBOX_BUTTON.X:
-      case XBOX_BUTTON.LT:
         this.handlers.onSecondaryAction?.('gamepad');
         break;
       case XBOX_BUTTON.B:
@@ -218,8 +247,11 @@ export class InputManager {
       case XBOX_BUTTON.RB:
         this.handlers.onSwitchTheme?.(1);
         break;
-      case XBOX_BUTTON.RT:
-        this.handlers.onNewLevel?.();
+      case XBOX_BUTTON.L_STICK:
+        this.handlers.onCameraReset?.();
+        break;
+      case XBOX_BUTTON.R_STICK:
+        this.handlers.onToggleCameraFollow?.();
         break;
       case XBOX_BUTTON.VIEW:
         this.handlers.onNextMusic?.();
@@ -236,10 +268,7 @@ export class InputManager {
     this.handlers.onAnyUserGesture?.();
 
     const code = e.code;
-    // Prevent browser scrolling on arrows / Spacebar (essential in Xbox Edge & desktop)
-    if (
-      ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)
-    ) {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(code)) {
       e.preventDefault();
     }
 
@@ -264,9 +293,29 @@ export class InputManager {
       case 'Enter':
         this.handlers.onPrimaryAction?.('keyboard');
         break;
-      case 'KeyQ':
       case 'KeyZ':
+      case 'Backspace':
         this.handlers.onSecondaryAction?.('keyboard');
+        break;
+      case 'KeyQ':
+        this.handlers.onCameraOrbit?.(-0.24, 0);
+        break;
+      case 'KeyE':
+        this.handlers.onCameraOrbit?.(0.24, 0);
+        break;
+      case 'KeyF':
+        this.handlers.onCameraReset?.();
+        break;
+      case 'KeyV':
+        this.handlers.onToggleCameraFollow?.();
+        break;
+      case 'Equal':
+      case 'NumpadAdd':
+        this.handlers.onCameraZoom?.(0.86);
+        break;
+      case 'Minus':
+      case 'NumpadSubtract':
+        this.handlers.onCameraZoom?.(1.16);
         break;
       case 'KeyH':
         this.handlers.onHintOrWhistle?.('keyboard');
@@ -293,13 +342,16 @@ export class InputManager {
         this.handlers.onSelectDifficulty?.('journey');
         break;
       case 'Digit2':
-        this.handlers.onSelectDifficulty?.('easy');
+        this.handlers.onSelectDifficulty?.('classic');
         break;
       case 'Digit3':
-        this.handlers.onSelectDifficulty?.('normal');
+        this.handlers.onSelectDifficulty?.('dual');
         break;
       case 'Digit4':
-        this.handlers.onSelectDifficulty?.('master');
+        this.handlers.onSelectDifficulty?.('loop_hub');
+        break;
+      case 'Digit5':
+        this.handlers.onSelectDifficulty?.('mega20');
         break;
       default:
         break;

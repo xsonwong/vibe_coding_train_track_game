@@ -89,3 +89,9 @@
 - **交付檔案**：`src/data/themes.js`、`src/render/scene3D.js`、`src/render/board3D.js`、`src/render/train3D.js`、`PROMPTS.md`
 - **對應 Prompt**：
   > 畫面太兒童向, 要轉做3D 畫面, 另外, 5x5 都嫌太細, 可以整到20 x 20, 另外仲要考慮可以兩架車, 同埋分支路軌, 環迴等難度, 但你可以相信火車只要條路通, 佢一定返到屋企
+
+### Commit 10 — 完成 3D 鏡頭與手掣控制、雙列車防撞調度與沉穩現代控制台介面
+- **階段說明**：升級 `src/input/inputManager.js` 支援 Xbox 右搖桿 3D 鏡頭平移／旋轉、`LT`/`RT` 縮放及鍵盤視角控制；將 `index.html` 與 `styles/main.css` 全面改版為全螢幕 3D 舞台配半透明深石板磨砂控制台（新增 `6×6`–`20×20` 格數選擇、單／雙列車切換、逐車連通狀態與右側鏡頭工具列）；重寫 `src/main.js` 整合 Three.js 3D 互動與雙列車閉塞防撞自動避讓；移除舊版 2D 渲染檔並更新 `README.md`。
+- **交付檔案**：`src/input/inputManager.js`、`index.html`、`styles/main.css`、`src/main.js`、`README.md`、`PROMPTS.md`（並移除舊版 2D 渲染器）
+- **對應 Prompt**：
+  > 畫面太兒童向, 要轉做3D 畫面, 另外, 5x5 都嫌太細, 可以整到20 x 20, 另外仲要考慮可以兩架車, 同埋分支路軌, 環迴等難度, 但你可以相信火車只要條路通, 佢一定返到屋企
