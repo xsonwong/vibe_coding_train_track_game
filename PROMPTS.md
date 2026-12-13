@@ -39,3 +39,11 @@
   > 我想整一隻遊戲好似 trainlax 咁, 主要係透過旋轉一格格嘅路軌, 令到火車可以去到車站, 但係我想隨機生成無限關卡, 可以俾小朋友一直玩, 同埋可以有唔同國家嘅火車, 唔同城市唔同場景, 背景音樂係古典音樂, 目標喺xbox 嘅edge 可以用手制玩, 又或者喺電腦用keyboard and mouse 玩都得
   >
   > 每一個commit , 都將對應嘅prompt 都記低, 亦都要生成計劃書嘅markdown 先開工
+
+### Commit 4 — 六國火車曲線行駛與城市場景 Canvas 渲染系統
+- **階段說明**：實作高解析度 Canvas 2D 渲染模組，包含六大國家特色火車頭與連動車廂沿圓弧曲線平滑轉彎 (`src/render/trainRenderer.js`)、可旋轉立體木質路軌方塊與通電金光及六國地標風景繪製 (`src/render/boardRenderer.js`)，以及櫻花／雪花／蒸汽煙圈／慶祝彩紙粒子特效 (`src/render/effects.js`)。
+- **交付檔案**：`src/render/effects.js`、`src/render/trainRenderer.js`、`src/render/boardRenderer.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 我想整一隻遊戲好似 trainlax 咁, 主要係透過旋轉一格格嘅路軌, 令到火車可以去到車站, 但係我想隨機生成無限關卡, 可以俾小朋友一直玩, 同埋可以有唔同國家嘅火車, 唔同城市唔同場景, 背景音樂係古典音樂, 目標喺xbox 嘅edge 可以用手制玩, 又或者喺電腦用keyboard and mouse 玩都得
+  >
+  > 每一個commit , 都將對應嘅prompt 都記低, 亦都要生成計劃書嘅markdown 先開工
