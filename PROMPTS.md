@@ -83,3 +83,9 @@
 - **交付檔案**：`.gitignore`、`vendor/three/*`、`src/core/*`、`tests/core.test.js`、`PROMPTS.md`
 - **對應 Prompt**：
   > 畫面太兒童向, 要轉做3D 畫面, 另外, 5x5 都嫌太細, 可以整到20 x 20, 另外仲要考慮可以兩架車, 同埋分支路軌, 環迴等難度, 但你可以相信火車只要條路通, 佢一定返到屋企
+
+### Commit 9 — 建置 Three.js 精緻寫實微縮 3D 場景、鐵道與六國雙列車系統
+- **階段說明**：將六國主題配色全面升級為建築微縮模型質感 (`src/data/themes.js`)；實作 Three.js WebGL 場景、暖陽光影與軟陰影、平滑平移／縮放／旋轉鏡頭與高效 O(1) 射線格點選取 (`src/render/scene3D.js`)；實作共享幾何體高速 3D 棋盤（支援 `20×20` 400 格流暢 60fps）、礫石木枕金屬鋼軌、`TEE` 道岔轉轍燈、`FOUR_WAY` 樞紐、面向鏡頭車站標牌與六國 3D 微縮地標 (`src/render/board3D.js`)；以及 3D 六國雙列車模型、動態煙霧與慶祝粒子 (`src/render/train3D.js`)。
+- **交付檔案**：`src/data/themes.js`、`src/render/scene3D.js`、`src/render/board3D.js`、`src/render/train3D.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 畫面太兒童向, 要轉做3D 畫面, 另外, 5x5 都嫌太細, 可以整到20 x 20, 另外仲要考慮可以兩架車, 同埋分支路軌, 環迴等難度, 但你可以相信火車只要條路通, 佢一定返到屋企
