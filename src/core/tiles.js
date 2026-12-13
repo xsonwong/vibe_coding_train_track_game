@@ -1,7 +1,13 @@
 import { DIR, TILE_TYPE } from './constants.js';
 
 /**
- * Unrotated (rotation = 0) internal track port pairs for each tile type.
+ * Unrotated (rotation = 0) internal track port transition pairs for each tile type.
+ * - STRAIGHT: N-S
+ * - CURVE: N-E
+ * - DUAL_CURVE: N-E and S-W (two non-branching curves in one tile)
+ * - CROSS: N-S and E-W (level crossing, straight through only)
+ * - TEE: 3-way branch turnout connecting {N, E, S} pairwise
+ * - FOUR_WAY: 4-way grand union switch connecting all 4 ports pairwise
  */
 export const BASE_CONNECTIONS = Object.freeze({
   [TILE_TYPE.STRAIGHT]: Object.freeze([Object.freeze([DIR.NORTH, DIR.SOUTH])]),
@@ -13,6 +19,19 @@ export const BASE_CONNECTIONS = Object.freeze({
   [TILE_TYPE.CROSS]: Object.freeze([
     Object.freeze([DIR.NORTH, DIR.SOUTH]),
     Object.freeze([DIR.EAST, DIR.WEST]),
+  ]),
+  [TILE_TYPE.TEE]: Object.freeze([
+    Object.freeze([DIR.NORTH, DIR.SOUTH]),
+    Object.freeze([DIR.NORTH, DIR.EAST]),
+    Object.freeze([DIR.SOUTH, DIR.EAST]),
+  ]),
+  [TILE_TYPE.FOUR_WAY]: Object.freeze([
+    Object.freeze([DIR.NORTH, DIR.SOUTH]),
+    Object.freeze([DIR.EAST, DIR.WEST]),
+    Object.freeze([DIR.NORTH, DIR.EAST]),
+    Object.freeze([DIR.EAST, DIR.SOUTH]),
+    Object.freeze([DIR.SOUTH, DIR.WEST]),
+    Object.freeze([DIR.WEST, DIR.NORTH]),
   ]),
 });
 
@@ -34,7 +53,7 @@ export function getRotatedConnections(type, rotation) {
 }
 
 /**
- * Check whether a tile has track connections and is rotatable.
+ * Check whether a tile has track connections and can be rotated by the player.
  */
 export function isRotatableTrack(tile) {
   if (!tile || tile.locked) return false;
@@ -42,36 +61,53 @@ export function isRotatableTrack(tile) {
 }
 
 /**
- * Given a tile and the side `enterDir` the train enters from,
- * return the side `exitDir` it leaves through, or null if disconnected.
+ * Return whether rotating this tile actually changes its track connectivity.
+ */
+export function hasMeaningfulRotation(tile) {
+  if (!isRotatableTrack(tile)) return false;
+  return tile.type !== TILE_TYPE.CROSS && tile.type !== TILE_TYPE.FOUR_WAY;
+}
+
+/**
+ * Return ALL valid exit directions reachable when entering `tile` from `enterDir`.
+ * Supports branches (TEE returns 2 exits, FOUR_WAY returns 3 exits) as well as linear tiles.
+ */
+export function findExitPorts(tile, enterDir) {
+  if (!tile || !BASE_CONNECTIONS[tile.type]) return [];
+  const pairs = getRotatedConnections(tile.type, tile.rotation);
+  const exits = [];
+  for (const [p1, p2] of pairs) {
+    if (p1 === enterDir && !exits.includes(p2)) exits.push(p2);
+    else if (p2 === enterDir && !exits.includes(p1)) exits.push(p1);
+  }
+  return exits;
+}
+
+/**
+ * Backwards-compatible single-exit helper returning the first reachable exit port or null.
  */
 export function findExitPort(tile, enterDir) {
-  if (!tile || !BASE_CONNECTIONS[tile.type]) return null;
-  const pairs = getRotatedConnections(tile.type, tile.rotation);
-  for (const [p1, p2] of pairs) {
-    if (p1 === enterDir) return p2;
-    if (p2 === enterDir) return p1;
-  }
-  return null;
+  const exits = findExitPorts(tile, enterDir);
+  return exits.length > 0 ? exits[0] : null;
 }
 
 /**
  * Check whether a tile's current rotation is functionally equivalent to its solutionRotation.
- * STRAIGHT and DUAL_CURVE have 180-degree symmetry; CROSS is invariant under 90-degree turns.
+ * STRAIGHT and DUAL_CURVE have 180-degree symmetry; CROSS and FOUR_WAY are rotation-invariant.
  */
 export function isTileAlignedToSolution(tile) {
   if (!tile || tile.solutionRotation === null || tile.solutionRotation === undefined) {
     return true;
   }
-  if (tile.type === TILE_TYPE.CROSS) return true;
+  if (tile.type === TILE_TYPE.CROSS || tile.type === TILE_TYPE.FOUR_WAY) return true;
   if (tile.type === TILE_TYPE.STRAIGHT || tile.type === TILE_TYPE.DUAL_CURVE) {
-    return (tile.rotation % 2) === (tile.solutionRotation % 2);
+    return tile.rotation % 2 === tile.solutionRotation % 2;
   }
   return tile.rotation === tile.solutionRotation;
 }
 
 /**
- * Compute shortest/canonical clockwise rotation count (0..3) needed from current rotation
+ * Compute shortest clockwise rotation count (0..3) needed from current rotation
  * to match solutionRotation functionally.
  */
 export function getStepsToSolution(tile) {
@@ -88,7 +124,7 @@ export function getStepsToSolution(tile) {
 }
 
 /**
- * Create a tile state object with continuous visual angle tracking.
+ * Create a tile state object with continuous visual angle tracking and multi-train metadata.
  */
 export function createTile({
   x,
@@ -98,12 +134,15 @@ export function createTile({
   solutionRotation = null,
   locked = false,
   isWaypoint = false,
+  waypointTrainIndex = 0,
   isBridge = false,
   isWater = false,
   sceneryKind = null,
   exitDir = null,
   entryDir = null,
+  trainIndex = 0,
   onSolutionPath = false,
+  elevation = 0,
 }) {
   const normRot = ((rotation % 4) + 4) % 4;
   const angle = normRot * (Math.PI / 2);
@@ -117,12 +156,15 @@ export function createTile({
     targetAngle: angle,
     locked,
     isWaypoint,
+    waypointTrainIndex,
     isBridge,
     isWater,
     sceneryKind,
     exitDir,
     entryDir,
+    trainIndex,
     onSolutionPath,
+    elevation,
     pulseTime: 0,
   };
 }
@@ -145,15 +187,12 @@ export function rotateTile(tile, deltaSteps = 1) {
 export function inferTileFromPorts(dirA, dirB) {
   const diff = (((dirB - dirA) % 4) + 4) % 4;
   if (diff === 2) {
-    // Straight: base is NORTH(0)-SOUTH(2). Rotation 0 if vertical, 1 if horizontal.
     const isHorizontal = dirA === DIR.EAST || dirA === DIR.WEST;
     return {
       type: TILE_TYPE.STRAIGHT,
       rotation: isHorizontal ? 1 : 0,
     };
   }
-  // Curve: base is NORTH(0)-EAST(1).
-  // Try rotations 0..3 to find exact match.
   for (let rot = 0; rot < 4; rot += 1) {
     const p1 = rotateDir(DIR.NORTH, rot);
     const p2 = rotateDir(DIR.EAST, rot);
@@ -165,4 +204,74 @@ export function inferTileFromPorts(dirA, dirB) {
     }
   }
   throw new Error(`Invalid port pair (${dirA}, ${dirB}) for track inference`);
+}
+
+/**
+ * Given a list of required undirected transitions `[[a, b], ...]` inside a cell,
+ * infer the cleanest minimal tile type and exact rotation that supports ALL transitions.
+ * Supports STRAIGHT, CURVE, DUAL_CURVE, CROSS, TEE (3-way branch), and FOUR_WAY.
+ */
+export function inferTileFromTransitions(transitions) {
+  const portSet = new Set();
+  const normalizedPairs = new Set();
+
+  for (const [a, b] of transitions) {
+    if (a === b) continue;
+    portSet.add(a);
+    portSet.add(b);
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    normalizedPairs.add(`${lo}-${hi}`);
+  }
+
+  const ports = Array.from(portSet).sort((x, y) => x - y);
+  if (ports.length < 2) {
+    return { type: TILE_TYPE.STRAIGHT, rotation: 0 };
+  }
+
+  if (ports.length === 2) {
+    return inferTileFromPorts(ports[0], ports[1]);
+  }
+
+  if (ports.length === 3) {
+    // Find TEE rotation whose 3 ports match `ports`
+    for (let rot = 0; rot < 4; rot += 1) {
+      const teePorts = [
+        rotateDir(DIR.NORTH, rot),
+        rotateDir(DIR.EAST, rot),
+        rotateDir(DIR.SOUTH, rot),
+      ].sort((x, y) => x - y);
+      if (
+        teePorts[0] === ports[0] &&
+        teePorts[1] === ports[1] &&
+        teePorts[2] === ports[2]
+      ) {
+        return { type: TILE_TYPE.TEE, rotation: rot };
+      }
+    }
+  }
+
+  // 4 ports: prefer CROSS if all transitions are straight-only, DUAL_CURVE if two disjoint curves, else FOUR_WAY
+  const candidateTypes = [TILE_TYPE.CROSS, TILE_TYPE.DUAL_CURVE, TILE_TYPE.FOUR_WAY];
+  for (const type of candidateTypes) {
+    const maxRot = type === TILE_TYPE.DUAL_CURVE ? 2 : 1;
+    for (let rot = 0; rot < maxRot; rot += 1) {
+      const pairs = getRotatedConnections(type, rot);
+      const supported = new Set(
+        pairs.map(([p1, p2]) => `${Math.min(p1, p2)}-${Math.max(p1, p2)}`)
+      );
+      let allSupported = true;
+      for (const req of normalizedPairs) {
+        if (!supported.has(req)) {
+          allSupported = false;
+          break;
+        }
+      }
+      if (allSupported) {
+        return { type, rotation: rot };
+      }
+    }
+  }
+
+  return { type: TILE_TYPE.FOUR_WAY, rotation: 0 };
 }

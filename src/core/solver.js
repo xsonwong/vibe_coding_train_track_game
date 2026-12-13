@@ -1,8 +1,8 @@
 import { DIR_DX, DIR_DY, OPPOSITE_DIR, TILE_TYPE } from './constants.js';
-import { findExitPort } from './tiles.js';
+import { findExitPorts } from './tiles.js';
 
 /**
- * Format an undirected edge key inside a cell so dual curves / cross tracks highlight only the active branch.
+ * Format an undirected edge key inside a cell so branch / cross tracks highlight active branches accurately.
  */
 export function makePairKey(x, y, portA, portB) {
   const lo = Math.min(portA, portB);
@@ -11,151 +11,382 @@ export function makePairKey(x, y, portA, portB) {
 }
 
 /**
- * Trace the railway network starting from the START station.
- * Accepts any valid player-built path that visits all waypoints and enters END from its entryDir.
+ * Smart BFS railway router for a single train.
+ * "只要條路通，火車一定返到屋企" — automatically chooses valid branches at TEE / FOUR_WAY switches,
+ * handles cycles / balloon reversing loops without infinite looping, and routes through any assigned waypoints.
+ */
+function solveSingleTrain(board, startTile, endTile, trainWaypoints) {
+  const { cols, rows, grid } = board;
+  const trainIndex = startTile.trainIndex ?? 0;
+
+  const wpIndexMap = new Map();
+  trainWaypoints.forEach((wp, idx) => {
+    wpIndexMap.set(`${wp.x},${wp.y}`, idx);
+  });
+  const totalWaypoints = trainWaypoints.length;
+  const fullWpMask = (1 << totalWaypoints) - 1;
+
+  const reachableTiles = new Set();
+  const reachablePairs = new Set();
+  const visitedWaypointsReachable = new Set();
+
+  reachableTiles.add(`${startTile.x},${startTile.y}`);
+
+  const sx = startTile.x + DIR_DX[startTile.exitDir];
+  const sy = startTile.y + DIR_DY[startTile.exitDir];
+
+  const baseResult = {
+    trainIndex,
+    startTile,
+    endTile,
+    isSolved: false,
+    reachedEnd: false,
+    reason: 'open_end',
+    routeSteps: [
+      {
+        x: startTile.x,
+        y: startTile.y,
+        type: startTile.type,
+        enterDir: null,
+        exitDir: startTile.exitDir,
+        isStart: true,
+        isEnd: false,
+        isWaypoint: false,
+      },
+    ],
+    reachableTiles,
+    reachablePairs,
+    routeTiles: new Set([`${startTile.x},${startTile.y}`]),
+    routePairs: new Set(),
+    visitedWaypoints: visitedWaypointsReachable,
+    totalWaypoints,
+    missingWaypoints: totalWaypoints,
+  };
+
+  if (sx < 0 || sx >= cols || sy < 0 || sy >= rows) {
+    baseResult.reason = 'out_of_bounds';
+    return baseResult;
+  }
+
+  const firstEnterDir = OPPOSITE_DIR[startTile.exitDir];
+  const firstTile = grid[sy][sx];
+  if (!firstTile) {
+    baseResult.reason = 'empty';
+    return baseResult;
+  }
+
+  // Handle immediate adjacent END station (edge case)
+  if (firstTile === endTile) {
+    if (endTile.entryDir === firstEnterDir && fullWpMask === 0) {
+      reachableTiles.add(`${endTile.x},${endTile.y}`);
+      baseResult.routeTiles.add(`${endTile.x},${endTile.y}`);
+      baseResult.routeSteps.push({
+        x: endTile.x,
+        y: endTile.y,
+        type: endTile.type,
+        enterDir: firstEnterDir,
+        exitDir: null,
+        isStart: false,
+        isEnd: true,
+        isWaypoint: false,
+      });
+      baseResult.isSolved = true;
+      baseResult.reachedEnd = true;
+      baseResult.reason = 'solved';
+      baseResult.missingWaypoints = 0;
+    } else {
+      baseResult.reason = 'wrong_end_port';
+    }
+    return baseResult;
+  }
+
+  if (
+    firstTile.type === TILE_TYPE.START ||
+    firstTile.type === TILE_TYPE.END ||
+    firstTile.type === TILE_TYPE.SCENERY
+  ) {
+    baseResult.reason = 'blocked';
+    return baseResult;
+  }
+
+  const initialExits = findExitPorts(firstTile, firstEnterDir);
+  if (initialExits.length === 0) {
+    baseResult.reason = 'disconnected';
+    return baseResult;
+  }
+
+  // BFS queue over directed states (x, y, enterDir, wpMask)
+  let initMask = 0;
+  const firstWpIdx = wpIndexMap.get(`${sx},${sy}`);
+  if (firstWpIdx !== undefined) {
+    initMask |= 1 << firstWpIdx;
+    visitedWaypointsReachable.add(`${sx},${sy}`);
+  }
+
+  const queue = [];
+  const visited = new Set();
+
+  const startNode = {
+    x: sx,
+    y: sy,
+    enterDir: firstEnterDir,
+    wpMask: initMask,
+    parent: null,
+    parentExitDir: startTile.exitDir,
+  };
+  queue.push(startNode);
+  visited.add(`${sx},${sy},${firstEnterDir},${initMask}`);
+  reachableTiles.add(`${sx},${sy}`);
+
+  let solvedEndNode = null;
+  let reachedEndAnyMask = false;
+
+  let head = 0;
+  while (head < queue.length) {
+    const curr = queue[head];
+    head += 1;
+
+    const tile = grid[curr.y][curr.x];
+    const exits = findExitPorts(tile, curr.enterDir);
+
+    for (const exitDir of exits) {
+      reachablePairs.add(makePairKey(curr.x, curr.y, curr.enterDir, exitDir));
+
+      const nx = curr.x + DIR_DX[exitDir];
+      const ny = curr.y + DIR_DY[exitDir];
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+
+      const nextTile = grid[ny][nx];
+      if (!nextTile) continue;
+
+      const nextEnterDir = OPPOSITE_DIR[exitDir];
+
+      if (nextTile === endTile) {
+        if (endTile.entryDir === nextEnterDir) {
+          reachedEndAnyMask = true;
+          reachableTiles.add(`${nx},${ny}`);
+          if (curr.wpMask === fullWpMask && !solvedEndNode) {
+            solvedEndNode = {
+              x: nx,
+              y: ny,
+              enterDir: nextEnterDir,
+              wpMask: curr.wpMask,
+              parent: curr,
+              parentExitDir: exitDir,
+              isEnd: true,
+            };
+          }
+        }
+        continue;
+      }
+
+      if (
+        nextTile.type === TILE_TYPE.START ||
+        nextTile.type === TILE_TYPE.END ||
+        nextTile.type === TILE_TYPE.SCENERY
+      ) {
+        continue;
+      }
+
+      const nextExits = findExitPorts(nextTile, nextEnterDir);
+      if (nextExits.length === 0) continue;
+
+      let nextMask = curr.wpMask;
+      const wpIdx = wpIndexMap.get(`${nx},${ny}`);
+      if (wpIdx !== undefined) {
+        nextMask |= 1 << wpIdx;
+        visitedWaypointsReachable.add(`${nx},${ny}`);
+      }
+
+      const key = `${nx},${ny},${nextEnterDir},${nextMask}`;
+      if (visited.has(key)) continue;
+      visited.add(key);
+      reachableTiles.add(`${nx},${ny}`);
+
+      queue.push({
+        x: nx,
+        y: ny,
+        enterDir: nextEnterDir,
+        wpMask: nextMask,
+        parent: curr,
+        parentExitDir: exitDir,
+      });
+    }
+  }
+
+  if (solvedEndNode) {
+    // Reconstruct shortest path from START -> ... -> END
+    const chain = [];
+    let ptr = solvedEndNode;
+    while (ptr) {
+      chain.push(ptr);
+      ptr = ptr.parent;
+    }
+    chain.reverse();
+
+    const routeSteps = [
+      {
+        x: startTile.x,
+        y: startTile.y,
+        type: startTile.type,
+        enterDir: null,
+        exitDir: startTile.exitDir,
+        isStart: true,
+        isEnd: false,
+        isWaypoint: false,
+      },
+    ];
+    const routeTiles = new Set([`${startTile.x},${startTile.y}`]);
+    const routePairs = new Set();
+
+    for (let i = 0; i < chain.length; i += 1) {
+      const node = chain[i];
+      const nextNode = chain[i + 1];
+      const tile = grid[node.y][node.x];
+      routeTiles.add(`${node.x},${node.y}`);
+
+      if (node.isEnd) {
+        routeSteps.push({
+          x: node.x,
+          y: node.y,
+          type: tile.type,
+          enterDir: node.enterDir,
+          exitDir: null,
+          isStart: false,
+          isEnd: true,
+          isWaypoint: false,
+        });
+      } else {
+        const exitDir = nextNode.parentExitDir;
+        routePairs.add(makePairKey(node.x, node.y, node.enterDir, exitDir));
+        routeSteps.push({
+          x: node.x,
+          y: node.y,
+          type: tile.type,
+          enterDir: node.enterDir,
+          exitDir,
+          isStart: false,
+          isEnd: false,
+          isWaypoint: Boolean(tile.isWaypoint),
+        });
+      }
+    }
+
+    return {
+      trainIndex,
+      startTile,
+      endTile,
+      isSolved: true,
+      reachedEnd: true,
+      reason: 'solved',
+      routeSteps,
+      reachableTiles,
+      reachablePairs,
+      routeTiles,
+      routePairs,
+      visitedWaypoints: new Set(trainWaypoints.map((w) => `${w.x},${w.y}`)),
+      totalWaypoints,
+      missingWaypoints: 0,
+    };
+  }
+
+  baseResult.reachedEnd = reachedEndAnyMask;
+  baseResult.reason = reachedEndAnyMask ? 'missing_waypoints' : 'disconnected';
+  baseResult.missingWaypoints = Math.max(0, totalWaypoints - visitedWaypointsReachable.size);
+  return baseResult;
+}
+
+/**
+ * Evaluate the entire railway network for 1 or 2+ trains.
+ * A board is solved when EVERY train has an unbroken smart-routed path home to its matching END station.
  */
 export function evaluateBoard(board) {
   const { cols, rows, grid } = board;
-  let startTile = null;
-  let endTile = null;
+  const startsByTrain = new Map();
+  const endsByTrain = new Map();
+  const waypointsByTrain = new Map();
   let totalWaypoints = 0;
 
   for (let y = 0; y < rows; y += 1) {
     for (let x = 0; x < cols; x += 1) {
       const tile = grid[y][x];
       if (!tile) continue;
-      if (tile.type === TILE_TYPE.START) startTile = tile;
-      if (tile.type === TILE_TYPE.END) endTile = tile;
-      if (tile.isWaypoint) totalWaypoints += 1;
+      if (tile.type === TILE_TYPE.START) {
+        startsByTrain.set(tile.trainIndex ?? 0, tile);
+      } else if (tile.type === TILE_TYPE.END) {
+        endsByTrain.set(tile.trainIndex ?? 0, tile);
+      }
+      if (tile.isWaypoint) {
+        totalWaypoints += 1;
+        const tIdx = tile.waypointTrainIndex ?? 0;
+        if (!waypointsByTrain.has(tIdx)) waypointsByTrain.set(tIdx, []);
+        waypointsByTrain.get(tIdx).push(tile);
+      }
     }
   }
 
+  const trainIndices = Array.from(startsByTrain.keys()).sort((a, b) => a - b);
+  const trains = [];
   const energizedTiles = new Set();
   const energizedPairs = new Set();
+  const solvedPairs = new Set();
   const visitedWaypoints = new Set();
-  const routeSteps = [];
+  const pairOwnerMap = new Map(); // pairKey -> Set<trainIndex>
 
-  if (!startTile || !endTile) {
-    return {
-      isSolved: false,
-      reachedEnd: false,
-      reason: 'missing_station',
-      routeSteps,
-      energizedTiles,
-      energizedPairs,
-      visitedWaypoints,
-      totalWaypoints,
-      missingWaypoints: totalWaypoints,
-    };
+  for (const tIdx of trainIndices) {
+    const startTile = startsByTrain.get(tIdx);
+    const endTile = endsByTrain.get(tIdx);
+    const wps = waypointsByTrain.get(tIdx) || [];
+
+    if (!startTile || !endTile) {
+      trains.push({
+        trainIndex: tIdx,
+        startTile,
+        endTile,
+        isSolved: false,
+        reachedEnd: false,
+        reason: 'missing_station',
+        routeSteps: [],
+        reachableTiles: new Set(),
+        reachablePairs: new Set(),
+        routeTiles: new Set(),
+        routePairs: new Set(),
+        visitedWaypoints: new Set(),
+        totalWaypoints: wps.length,
+        missingWaypoints: wps.length,
+      });
+      continue;
+    }
+
+    const res = solveSingleTrain(board, startTile, endTile, wps);
+    trains.push(res);
+
+    for (const tk of res.reachableTiles) energizedTiles.add(tk);
+    for (const pk of res.reachablePairs) {
+      energizedPairs.add(pk);
+      if (!pairOwnerMap.has(pk)) pairOwnerMap.set(pk, new Set());
+      pairOwnerMap.get(pk).add(tIdx);
+    }
+    for (const spk of res.routePairs) solvedPairs.add(spk);
+    for (const wp of res.visitedWaypoints) visitedWaypoints.add(wp);
   }
 
-  energizedTiles.add(`${startTile.x},${startTile.y}`);
-  routeSteps.push({
-    x: startTile.x,
-    y: startTile.y,
-    type: startTile.type,
-    enterDir: null,
-    exitDir: startTile.exitDir,
-    isStart: true,
-    isEnd: false,
-    isWaypoint: false,
-  });
-
-  const visitedStates = new Set();
-  let cx = startTile.x;
-  let cy = startTile.y;
-  let outDir = startTile.exitDir;
-  let reachedEnd = false;
-  let reason = 'open_end';
-  const maxSteps = cols * rows * 4 + 4;
-
-  for (let step = 0; step < maxSteps; step += 1) {
-    const nx = cx + DIR_DX[outDir];
-    const ny = cy + DIR_DY[outDir];
-
-    if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) {
-      reason = 'out_of_bounds';
-      break;
-    }
-
-    const enterDir = OPPOSITE_DIR[outDir];
-    const stateKey = `${nx},${ny},${enterDir}`;
-    if (visitedStates.has(stateKey)) {
-      reason = 'loop';
-      break;
-    }
-    visitedStates.add(stateKey);
-
-    const nextTile = grid[ny][nx];
-    if (!nextTile) {
-      reason = 'empty';
-      break;
-    }
-
-    if (nextTile.type === TILE_TYPE.END) {
-      if (nextTile.entryDir === enterDir) {
-        energizedTiles.add(`${nx},${ny}`);
-        routeSteps.push({
-          x: nx,
-          y: ny,
-          type: nextTile.type,
-          enterDir,
-          exitDir: null,
-          isStart: false,
-          isEnd: true,
-          isWaypoint: false,
-        });
-        reachedEnd = true;
-        reason = visitedWaypoints.size === totalWaypoints ? 'solved' : 'missing_waypoints';
-      } else {
-        reason = 'wrong_end_port';
-      }
-      break;
-    }
-
-    if (nextTile.type === TILE_TYPE.START || nextTile.type === TILE_TYPE.SCENERY) {
-      reason = 'blocked';
-      break;
-    }
-
-    const nextOutDir = findExitPort(nextTile, enterDir);
-    if (nextOutDir === null) {
-      reason = 'disconnected';
-      break;
-    }
-
-    energizedTiles.add(`${nx},${ny}`);
-    energizedPairs.add(makePairKey(nx, ny, enterDir, nextOutDir));
-    if (nextTile.isWaypoint) {
-      visitedWaypoints.add(`${nx},${ny}`);
-    }
-
-    routeSteps.push({
-      x: nx,
-      y: ny,
-      type: nextTile.type,
-      enterDir,
-      exitDir: nextOutDir,
-      isStart: false,
-      isEnd: false,
-      isWaypoint: Boolean(nextTile.isWaypoint),
-    });
-
-    cx = nx;
-    cy = ny;
-    outDir = nextOutDir;
-  }
-
-  const missingWaypoints = Math.max(0, totalWaypoints - visitedWaypoints.size);
-  const isSolved = reachedEnd && missingWaypoints === 0;
+  const solvedCount = trains.filter((t) => t.isSolved).length;
+  const isSolved = trains.length > 0 && solvedCount === trains.length;
+  const missingWaypoints = trains.reduce((acc, t) => acc + t.missingWaypoints, 0);
 
   return {
     isSolved,
-    reachedEnd,
-    reason,
-    routeSteps,
+    solvedCount,
+    totalTrains: trains.length,
+    trains,
+    reachedEnd: trains.length > 0 && trains.every((t) => t.reachedEnd),
+    reason: isSolved ? 'solved' : trains.find((t) => !t.isSolved)?.reason || 'missing_station',
+    routeSteps: trains[0]?.routeSteps || [],
     energizedTiles,
     energizedPairs,
+    solvedPairs,
+    pairOwnerMap,
     visitedWaypoints,
     totalWaypoints,
     missingWaypoints,
@@ -177,10 +408,10 @@ function normalizeDeltaAngle(da) {
 }
 
 /**
- * Convert solved route steps into a continuous arc-length parameterized spline
- * with exact quarter-circle geometry for 90-degree bends and straight interpolation for straight sections.
+ * Convert a train's solved routeSteps into a continuous arc-length parameterized spline
+ * in grid space (x = East, y = South) with exact quarter-circle geometry on 90-degree bends.
  */
-export function buildTrainSpline(routeSteps, cellSize) {
+export function buildTrainSpline(routeSteps, cellSize = 1) {
   const segments = [];
   let totalLength = 0;
 
@@ -230,7 +461,6 @@ export function buildTrainSpline(routeSteps, cellSize) {
     const p1 = edgePoint(step.x, step.y, step.exitDir, cellSize);
 
     if ((step.enterDir + 2) % 4 === step.exitDir) {
-      // Straight segment
       const len = cellSize;
       const angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
       segments.push({
@@ -245,9 +475,10 @@ export function buildTrainSpline(routeSteps, cellSize) {
       });
       totalLength += len;
     } else {
-      // 90-degree circular arc centered at shared tile corner
-      const cornerX = (step.x + 0.5 + 0.5 * (DIR_DX[step.enterDir] + DIR_DX[step.exitDir])) * cellSize;
-      const cornerY = (step.y + 0.5 + 0.5 * (DIR_DY[step.enterDir] + DIR_DY[step.exitDir])) * cellSize;
+      const cornerX =
+        (step.x + 0.5 + 0.5 * (DIR_DX[step.enterDir] + DIR_DX[step.exitDir])) * cellSize;
+      const cornerY =
+        (step.y + 0.5 + 0.5 * (DIR_DY[step.enterDir] + DIR_DY[step.exitDir])) * cellSize;
       const radius = cellSize * 0.5;
       const a0 = Math.atan2(p0.y - cornerY, p0.x - cornerX);
       const a1 = Math.atan2(p1.y - cornerY, p1.x - cornerX);
@@ -301,7 +532,6 @@ export function buildTrainSpline(routeSteps, cellSize) {
       const last = segments[segments.length - 1];
       return sampleSegment(last, 1);
     }
-    // Binary search for segment containing s
     let lo = 0;
     let hi = segments.length - 1;
     while (lo <= hi) {

@@ -8,7 +8,8 @@ import {
 } from './constants.js';
 import {
   createTile,
-  inferTileFromPorts,
+  hasMeaningfulRotation,
+  inferTileFromTransitions,
   isRotatableTrack,
   isTileAlignedToSolution,
   rotateTile,
@@ -17,7 +18,7 @@ import { evaluateBoard } from './solver.js';
 import { getThemeById, getThemeForJourneyLevel } from '../data/themes.js';
 
 /**
- * Deterministic PRNG (Mulberry32) so levels can be seeded for tests or replayed.
+ * Deterministic PRNG (Mulberry32) so levels can be seeded for tests or reproducible layouts.
  */
 export function createSeededRng(seed) {
   let state = (seed >>> 0) || 1;
@@ -50,132 +51,490 @@ function directionBetween(ax, ay, bx, by) {
   return -1;
 }
 
-function getLevelConfig(mode, levelNumber) {
-  if (mode === 'journey' || !DIFFICULTY_MODES[mode]) {
-    return getJourneyConfig(levelNumber);
+function cellKey(x, y) {
+  return `${x},${y}`;
+}
+
+function resolveLevelConfig({ mode, levelNumber, gridSize, trainCount }) {
+  const base =
+    mode === 'journey' || !DIFFICULTY_MODES[mode]
+      ? getJourneyConfig(levelNumber)
+      : { ...DIFFICULTY_MODES[mode] };
+
+  const size = Number(gridSize);
+  if (Number.isInteger(size) && size >= 4 && size <= 20) {
+    base.cols = size;
+    base.rows = size;
+    base.loops = Math.max(1, Math.min(5, Math.floor(size / 4)));
+    base.branches = Math.max(2, Math.min(8, Math.floor(size / 2.5)));
+    base.waypointsPerTrain = size >= 14 ? 1 : 0;
   }
-  return DIFFICULTY_MODES[mode];
+
+  const tc = Number(trainCount);
+  if (tc === 1 || tc === 2) {
+    base.trainCount = tc;
+  }
+
+  return base;
 }
 
 /**
- * Find a winding self-avoiding path from start to end with length within [minLen, maxLen].
+ * Simple binary min-heap for fast O(N log N) weighted Dijkstra routing on up to 20x20 grids.
  */
-function findRandomPath(cols, rows, start, end, minLen, maxLen, rng) {
-  const visited = Array.from({ length: rows }, () => Array(cols).fill(false));
-  const path = [start];
-  visited[start.y][start.x] = true;
-  let stepsTried = 0;
-  const maxDfsSteps = 4500;
-
-  function dfs(cx, cy, prevDir) {
-    stepsTried += 1;
-    if (stepsTried > maxDfsSteps) return false;
-
-    if (cx === end.x && cy === end.y) {
-      return path.length >= minLen && path.length <= maxLen;
+class MinHeap {
+  constructor() {
+    this.items = [];
+  }
+  push(node) {
+    this.items.push(node);
+    let i = this.items.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.items[p].cost <= this.items[i].cost) break;
+      [this.items[p], this.items[i]] = [this.items[i], this.items[p]];
+      i = p;
     }
-    if (path.length >= maxLen) return false;
-
-    const remainingDist = Math.abs(end.x - cx) + Math.abs(end.y - cy);
-    if (path.length + remainingDist > maxLen) return false;
-
-    // Build candidate directions, preferring gentle bends for more engaging puzzles
-    const candidates = [];
-    for (let d = 0; d < 4; d += 1) {
-      const nx = cx + DIR_DX[d];
-      const ny = cy + DIR_DY[d];
-      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
-      if (visited[ny][nx]) continue;
-      if (nx === end.x && ny === end.y && path.length + 1 < minLen) continue;
-
-      let score = rng() * 1.6;
-      if (prevDir !== null && d !== prevDir) score += 0.85; // prefer turns
-      const nextDist = Math.abs(end.x - nx) + Math.abs(end.y - ny);
-      if (path.length < minLen - 2 && nextDist > 1) {
-        score += 0.4;
+  }
+  pop() {
+    if (this.items.length === 0) return null;
+    const top = this.items[0];
+    const last = this.items.pop();
+    if (this.items.length > 0) {
+      this.items[0] = last;
+      let i = 0;
+      const n = this.items.length;
+      while (true) {
+        let best = i;
+        const l = i * 2 + 1;
+        const r = i * 2 + 2;
+        if (l < n && this.items[l].cost < this.items[best].cost) best = l;
+        if (r < n && this.items[r].cost < this.items[best].cost) best = r;
+        if (best === i) break;
+        [this.items[i], this.items[best]] = [this.items[best], this.items[i]];
+        i = best;
       }
-      candidates.push({ d, nx, ny, score });
     }
-
-    candidates.sort((a, b) => b.score - a.score);
-
-    for (const c of candidates) {
-      visited[c.ny][c.nx] = true;
-      path.push({ x: c.nx, y: c.ny });
-      if (dfs(c.nx, c.ny, c.d)) return true;
-      path.pop();
-      visited[c.ny][c.nx] = false;
-    }
-
-    return false;
+    return top;
   }
-
-  if (dfs(start.x, start.y, null)) {
-    return path;
+  get size() {
+    return this.items.length;
   }
-  return null;
 }
 
 /**
- * Deterministic fallback serpentine path in case randomized DFS exhausts its budget.
+ * Find a winding scenic path between `from` and `to` using randomized-cost Dijkstra.
+ * Avoids `forbiddenCells` (stations & previously locked segments) and prevents instant 180-deg U-turns.
  */
-function buildFallbackSnakePath(cols, rows) {
-  const path = [];
-  for (let y = 0; y < rows; y += 1) {
-    if (y % 2 === 0) {
-      for (let x = 0; x < cols; x += 1) path.push({ x, y });
-    } else {
-      for (let x = cols - 1; x >= 0; x -= 1) path.push({ x, y });
+function dijkstraSegment(cols, rows, from, to, forbiddenCells, selfUsed, existingTracks, rng, initialPrevDir = -1) {
+  const cellWeights = Array.from({ length: rows }, () =>
+    Array.from({ length: cols }, () => 1 + rng() * 14)
+  );
+
+  // State is (x, y, enterDir + 1) where enterDir = -1 for start -> index 0..4
+  const stride = 5;
+  const totalStates = cols * rows * stride;
+  const dist = new Float64Array(totalStates).fill(Infinity);
+  const parent = new Int32Array(totalStates).fill(-1);
+
+  const stateId = (x, y, dirIdx) => (y * cols + x) * stride + dirIdx;
+  const startDirIdx = initialPrevDir >= 0 ? initialPrevDir + 1 : 0;
+  const startId = stateId(from.x, from.y, startDirIdx);
+  dist[startId] = 0;
+
+  const heap = new MinHeap();
+  heap.push({ id: startId, x: from.x, y: from.y, enterDir: initialPrevDir, cost: 0 });
+
+  let goalId = -1;
+
+  while (heap.size > 0) {
+    const curr = heap.pop();
+    if (curr.cost > dist[curr.id]) continue;
+
+    if (curr.x === to.x && curr.y === to.y) {
+      goalId = curr.id;
+      break;
+    }
+
+    for (let d = 0; d < 4; d += 1) {
+      // Never immediately backtrack out the direction we just entered from
+      if (curr.enterDir !== -1 && d === curr.enterDir) continue;
+
+      const nx = curr.x + DIR_DX[d];
+      const ny = curr.y + DIR_DY[d];
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+
+      const nk = cellKey(nx, ny);
+      const isGoal = nx === to.x && ny === to.y;
+      if (!isGoal && forbiddenCells.has(nk)) continue;
+
+      let stepCost = cellWeights[ny][nx];
+      if (!isGoal && selfUsed.has(nk)) {
+        // Heavily penalize reusing same train's own cells so paths stay clean
+        stepCost += 140;
+      }
+      if (!isGoal && existingTracks.has(nk)) {
+        // Slightly encourage occasional shared junctions/crossings with other train without over-clumping
+        stepCost += 4.5;
+      }
+      // Subtle variety bonus for turns vs long monotonous straightaways
+      if (curr.enterDir !== -1 && d === OPPOSITE_DIR[curr.enterDir]) {
+        stepCost += 1.4;
+      }
+
+      const nextEnterDir = OPPOSITE_DIR[d];
+      const nextId = stateId(nx, ny, nextEnterDir + 1);
+      const nextCost = curr.cost + stepCost;
+      if (nextCost < dist[nextId]) {
+        dist[nextId] = nextCost;
+        parent[nextId] = curr.id;
+        heap.push({ id: nextId, x: nx, y: ny, enterDir: nextEnterDir, cost: nextCost });
+      }
     }
   }
+
+  if (goalId === -1) return null;
+
+  const path = [];
+  let ptr = goalId;
+  while (ptr !== -1) {
+    const cellIdx = Math.floor(ptr / stride);
+    const x = cellIdx % cols;
+    const y = Math.floor(cellIdx / cols);
+    path.push({ x, y });
+    ptr = parent[ptr];
+  }
+  path.reverse();
   return path;
 }
 
 /**
- * Select start and end coordinates with comfortable separation and generate a guaranteed valid path.
+ * Pick well-separated station coordinates for 1 or 2 trains across the grid.
  */
-function createPathForBoard(config, rng) {
-  const { cols, rows, minLen, maxLen } = config;
-  const minManhattan = Math.max(2, Math.floor((cols + rows) / 2));
+function pickStations(cols, rows, trainCount, rng) {
+  const stations = [];
+  const used = new Set();
 
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    const sx = randInt(rng, 0, Math.max(0, Math.floor(cols / 2) - 1));
-    const sy = randInt(rng, 0, rows - 1);
-    const ex = randInt(rng, Math.min(cols - 1, Math.ceil(cols / 2)), cols - 1);
-    const ey = randInt(rng, 0, rows - 1);
-    const dist = Math.abs(ex - sx) + Math.abs(ey - sy);
-    if (dist < minManhattan) continue;
+  // Train 0: West/North-West sector to East/South-East sector (or mirrored randomly)
+  const flip0 = rng() < 0.5;
+  const s0 = {
+    x: flip0 ? randInt(rng, 0, Math.max(0, Math.floor(cols * 0.25))) : randInt(rng, Math.floor(cols * 0.72), cols - 1),
+    y: randInt(rng, 0, Math.max(0, Math.floor(rows * 0.35))),
+  };
+  const e0 = {
+    x: flip0 ? randInt(rng, Math.floor(cols * 0.72), cols - 1) : randInt(rng, 0, Math.max(0, Math.floor(cols * 0.25))),
+    y: randInt(rng, Math.floor(rows * 0.65), rows - 1),
+  };
+  used.add(cellKey(s0.x, s0.y));
+  used.add(cellKey(e0.x, e0.y));
+  stations.push({ trainIndex: 0, start: s0, end: e0 });
 
-    const start = { x: sx, y: sy };
-    const end = { x: ex, y: ey };
-    const path = findRandomPath(cols, rows, start, end, minLen, maxLen, rng);
-    if (path) return path;
+  if (trainCount >= 2) {
+    // Train 1: Complementary diagonal so the two trains naturally cross / share hubs!
+    const pickFreeInBox = (x0, x1, y0, y1) => {
+      for (let tries = 0; tries < 40; tries += 1) {
+        const x = randInt(rng, Math.max(0, x0), Math.min(cols - 1, x1));
+        const y = randInt(rng, Math.max(0, y0), Math.min(rows - 1, y1));
+        const k = cellKey(x, y);
+        if (!used.has(k)) {
+          used.add(k);
+          return { x, y };
+        }
+      }
+      for (let y = 0; y < rows; y += 1) {
+        for (let x = 0; x < cols; x += 1) {
+          const k = cellKey(x, y);
+          if (!used.has(k)) {
+            used.add(k);
+            return { x, y };
+          }
+        }
+      }
+      return { x: 0, y: rows - 1 };
+    };
+
+    const s1 = pickFreeInBox(
+      flip0 ? 0 : Math.floor(cols * 0.7),
+      flip0 ? Math.floor(cols * 0.28) : cols - 1,
+      Math.floor(rows * 0.65),
+      rows - 1
+    );
+    const e1 = pickFreeInBox(
+      flip0 ? Math.floor(cols * 0.7) : 0,
+      flip0 ? cols - 1 : Math.floor(cols * 0.28),
+      0,
+      Math.floor(rows * 0.35)
+    );
+    stations.push({ trainIndex: 1, start: s1, end: e1 });
   }
 
-  // Fallback with guaranteed length within [minLen, maxLen]
-  const snake = buildFallbackSnakePath(cols, rows);
-  const clampedLen = Math.max(minLen, Math.min(maxLen, snake.length));
-  return snake.slice(0, clampedLen);
+  return stations;
+}
+
+/**
+ * Build a sweeping scenic route from start to end using intermediate anchor points.
+ */
+function buildScenicRoute(cols, rows, start, end, stationSet, existingTracks, rng) {
+  const anchorCount = cols >= 16 ? 3 : cols >= 10 ? 2 : 1;
+  const anchors = [];
+
+  for (let i = 0; i < anchorCount; i += 1) {
+    for (let tries = 0; tries < 25; tries += 1) {
+      const ax = randInt(rng, 1, Math.max(1, cols - 2));
+      const ay = randInt(rng, 1, Math.max(1, rows - 2));
+      const k = cellKey(ax, ay);
+      if (stationSet.has(k)) continue;
+      if (anchors.some((a) => Math.abs(a.x - ax) + Math.abs(a.y - ay) < Math.max(2, Math.floor(cols / 4)))) {
+        continue;
+      }
+      anchors.push({ x: ax, y: ay });
+      break;
+    }
+  }
+
+  // Order anchors along start->end progression to avoid ugly knots
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  anchors.sort((a, b) => {
+    const pa = (a.x - start.x) * dx + (a.y - start.y) * dy;
+    const pb = (b.x - start.x) * dx + (b.y - start.y) * dy;
+    return pa - pb;
+  });
+
+  const stops = [start, ...anchors, end];
+  const fullPath = [start];
+  const selfUsed = new Set([cellKey(start.x, start.y)]);
+  let prevEnterDir = -1;
+
+  for (let i = 0; i < stops.length - 1; i += 1) {
+    const segFrom = stops[i];
+    const segTo = stops[i + 1];
+    const forbidden = new Set(stationSet);
+    forbidden.delete(cellKey(segTo.x, segTo.y));
+
+    const seg = dijkstraSegment(
+      cols,
+      rows,
+      segFrom,
+      segTo,
+      forbidden,
+      selfUsed,
+      existingTracks,
+      rng,
+      prevEnterDir
+    );
+    if (!seg || seg.length < 2) {
+      // Fallback: direct start->end without intermediate anchors
+      const direct = dijkstraSegment(cols, rows, start, end, new Set(stationSet), new Set(), existingTracks, rng, -1);
+      return direct || [start, end];
+    }
+
+    for (let j = 1; j < seg.length; j += 1) {
+      fullPath.push(seg[j]);
+      selfUsed.add(cellKey(seg[j].x, seg[j].y));
+    }
+    const lastPrev = seg[seg.length - 2];
+    const lastCurr = seg[seg.length - 1];
+    prevEnterDir = directionBetween(lastCurr.x, lastCurr.y, lastPrev.x, lastPrev.y);
+  }
+
+  return fullPath;
+}
+
+/**
+ * Add undirected port transition `[d1, d2]` to the transition table for cell `(x, y)`.
+ */
+function addTransition(transitionsMap, x, y, d1, d2) {
+  if (d1 < 0 || d2 < 0 || d1 === d2) return;
+  const k = cellKey(x, y);
+  if (!transitionsMap.has(k)) transitionsMap.set(k, []);
+  transitionsMap.get(k).push([d1, d2]);
+}
+
+/**
+ * Carve scenic 2x2 / 3x2 railway loops (環迴) attached to main routes via TEE junctions.
+ */
+function carveScenicLoops(cols, rows, count, routeCellsList, stationSet, transitionsMap, rng) {
+  const candidates = shuffle(routeCellsList, rng);
+  let carved = 0;
+
+  for (const anchor of candidates) {
+    if (carved >= count) break;
+    if (stationSet.has(cellKey(anchor.x, anchor.y))) continue;
+
+    // Try 2x2 or 3x2 rectangular loops adjacent to anchor
+    const rectShapes = shuffle(
+      [
+        { w: 2, h: 2 },
+        { w: 3, h: 2 },
+        { w: 2, h: 3 },
+      ],
+      rng
+    );
+
+    let placed = false;
+    for (const shape of rectShapes) {
+      const offsets = shuffle(
+        [
+          { ox: 0, oy: 0 },
+          { ox: -(shape.w - 1), oy: 0 },
+          { ox: 0, oy: -(shape.h - 1) },
+          { ox: -(shape.w - 1), oy: -(shape.h - 1) },
+        ],
+        rng
+      );
+
+      for (const { ox, oy } of offsets) {
+        const x0 = anchor.x + ox;
+        const y0 = anchor.y + oy;
+        const x1 = x0 + shape.w - 1;
+        const y1 = y0 + shape.h - 1;
+        if (x0 < 0 || y0 < 0 || x1 >= cols || y1 >= rows) continue;
+
+        // Build perimeter cells of rectangle in clockwise order
+        const ring = [];
+        for (let x = x0; x <= x1; x += 1) ring.push({ x, y: y0 });
+        for (let y = y0 + 1; y <= y1; y += 1) ring.push({ x: x1, y });
+        for (let x = x1 - 1; x >= x0; x -= 1) ring.push({ x, y: y1 });
+        for (let y = y1 - 1; y > y0; y -= 1) ring.push({ x: x0, y });
+
+        // Ensure no ring cell hits a station and at least half of ring cells are fresh empty space
+        let hitsStation = false;
+        let freshCount = 0;
+        for (const c of ring) {
+          const k = cellKey(c.x, c.y);
+          if (stationSet.has(k)) {
+            hitsStation = true;
+            break;
+          }
+          if (!transitionsMap.has(k)) freshCount += 1;
+        }
+        if (hitsStation || freshCount < Math.ceil(ring.length * 0.5)) continue;
+
+        // Register all perimeter transitions -> attachment cell(s) automatically upgrade to TEE / FOUR_WAY!
+        for (let i = 0; i < ring.length; i += 1) {
+          const prev = ring[(i - 1 + ring.length) % ring.length];
+          const curr = ring[i];
+          const next = ring[(i + 1) % ring.length];
+          const dPrev = directionBetween(curr.x, curr.y, prev.x, prev.y);
+          const dNext = directionBetween(curr.x, curr.y, next.x, next.y);
+          addTransition(transitionsMap, curr.x, curr.y, dPrev, dNext);
+        }
+
+        carved += 1;
+        placed = true;
+        break;
+      }
+      if (placed) break;
+    }
+  }
+  return carved;
+}
+
+/**
+ * Carve scenic short branch sidings (分支路軌) sprouting off main lines via TEE junctions.
+ */
+function carveBranchSidings(cols, rows, count, routeCellsList, stationSet, transitionsMap, rng) {
+  const candidates = shuffle(routeCellsList, rng);
+  let added = 0;
+
+  for (const anchor of candidates) {
+    if (added >= count) break;
+    const ak = cellKey(anchor.x, anchor.y);
+    if (stationSet.has(ak)) continue;
+
+    const existing = transitionsMap.get(ak) || [];
+    const usedPorts = new Set(existing.flat());
+    if (usedPorts.size !== 2) continue;
+
+    // Pick a free side to sprout a 2-3 tile branch spur (or link to another track cell)
+    const freeDirs = shuffle([0, 1, 2, 3].filter((d) => !usedPorts.has(d)), rng);
+    for (const d of freeDirs) {
+      const nx = anchor.x + DIR_DX[d];
+      const ny = anchor.y + DIR_DY[d];
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+      const nk = cellKey(nx, ny);
+      if (stationSet.has(nk)) continue;
+
+      // Upgrade anchor into a 3-way TEE branch by linking one of its ports to `d`
+      const anchorPort = Array.from(usedPorts)[0];
+      addTransition(transitionsMap, anchor.x, anchor.y, anchorPort, d);
+
+      // If neighbor already has tracks, we just linked a branch shortcut!
+      if (transitionsMap.has(nk)) {
+        const nbPorts = new Set((transitionsMap.get(nk) || []).flat());
+        const otherPort = Array.from(nbPorts).find((p) => p !== OPPOSITE_DIR[d]);
+        if (otherPort !== undefined) {
+          addTransition(transitionsMap, nx, ny, OPPOSITE_DIR[d], otherPort);
+        }
+        added += 1;
+        break;
+      }
+
+      // Otherwise add a 1-2 tile scenic branch spur
+      const enterFrom = OPPOSITE_DIR[d];
+      const spurDirs = shuffle([0, 1, 2, 3].filter((sd) => sd !== enterFrom), rng);
+      for (const sd of spurDirs) {
+        const sx = nx + DIR_DX[sd];
+        const sy = ny + DIR_DY[sd];
+        if (sx >= 0 && sx < cols && sy >= 0 && sy < rows && !stationSet.has(cellKey(sx, sy))) {
+          addTransition(transitionsMap, nx, ny, enterFrom, sd);
+          if (!transitionsMap.has(cellKey(sx, sy))) {
+            // End spur with a curved scenic buffer track
+            const endEnter = OPPOSITE_DIR[sd];
+            const endOut = (endEnter + 1) % 4;
+            addTransition(transitionsMap, sx, sy, endEnter, endOut);
+          } else {
+            const endPorts = new Set((transitionsMap.get(cellKey(sx, sy)) || []).flat());
+            const other = Array.from(endPorts).find((p) => p !== OPPOSITE_DIR[sd]);
+            if (other !== undefined) {
+              addTransition(transitionsMap, sx, sy, OPPOSITE_DIR[sd], other);
+            }
+          }
+          added += 1;
+          break;
+        }
+      }
+      break;
+    }
+  }
+  return added;
 }
 
 /**
  * Scramble rotatable track tiles cleanly so that:
- * 1) A single non-trivial path cannot start already solved.
- * 2) At least 65% (min 2) of rotatable path tiles differ functionally from solutionRotation.
+ * 1) EVERY train starts disconnected (`!trainEval.isSolved`) and must be routed by the player.
+ * 2) ~65% of meaningful rotatable route tiles are rotated off their solutionRotation.
  */
 function scrambleBoard(board, rng) {
-  const { cols, rows, grid, solutionPath } = board;
-  const rotatablePathTiles = [];
+  const { cols, rows, grid, trainSolutions } = board;
 
-  for (const step of solutionPath) {
-    const tile = grid[step.y][step.x];
-    if (isRotatableTrack(tile) && tile.type !== TILE_TYPE.CROSS) {
-      rotatablePathTiles.push(tile);
+  const rotatablePerTrain = trainSolutions.map((sol) => {
+    const list = [];
+    const seen = new Set();
+    for (const step of sol.path) {
+      const k = cellKey(step.x, step.y);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const tile = grid[step.y][step.x];
+      if (hasMeaningfulRotation(tile)) list.push(tile);
+    }
+    return list;
+  });
+
+  const allRotatableRoute = [];
+  const seenRoute = new Set();
+  for (const list of rotatablePerTrain) {
+    for (const tile of list) {
+      const k = cellKey(tile.x, tile.y);
+      if (!seenRoute.has(k)) {
+        seenRoute.add(k);
+        allRotatableRoute.push(tile);
+      }
     }
   }
 
-  for (let attempt = 0; attempt < 15; attempt += 1) {
-    // Reset to solution first
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    // Reset all rotatable tiles to solutionRotation
     for (let y = 0; y < rows; y += 1) {
       for (let x = 0; x < cols; x += 1) {
         const tile = grid[y][x];
@@ -183,32 +542,38 @@ function scrambleBoard(board, rng) {
         tile.rotation = tile.solutionRotation;
         tile.currentAngle = tile.rotation * (Math.PI / 2);
         tile.targetAngle = tile.currentAngle;
+        tile.pulseTime = 0;
       }
     }
 
-    // Force at least ceil(65%) of path tiles (min 2) to rotate off solution
-    const targetCount = Math.min(
-      rotatablePathTiles.length,
-      Math.max(2, Math.ceil(rotatablePathTiles.length * 0.65))
-    );
-    const picked = shuffle(rotatablePathTiles, rng).slice(0, targetCount);
-
-    for (const tile of picked) {
-      const turns =
-        tile.type === TILE_TYPE.STRAIGHT || tile.type === TILE_TYPE.DUAL_CURVE
-          ? (rng() < 0.5 ? 1 : 3)
-          : randInt(rng, 1, 3);
-      rotateTile(tile, turns);
-      tile.currentAngle = tile.targetAngle;
-      tile.pulseTime = 0;
+    // Rotate ~65% of each train's route tiles off solution
+    const scrambledSet = new Set();
+    for (const trainTiles of rotatablePerTrain) {
+      const targetCount = Math.min(
+        trainTiles.length,
+        Math.max(2, Math.ceil(trainTiles.length * 0.65))
+      );
+      const picked = shuffle(trainTiles, rng).slice(0, targetCount);
+      for (const tile of picked) {
+        if (scrambledSet.has(tile)) continue;
+        scrambledSet.add(tile);
+        const turns =
+          tile.type === TILE_TYPE.STRAIGHT || tile.type === TILE_TYPE.DUAL_CURVE
+            ? rng() < 0.5
+              ? 1
+              : 3
+            : randInt(rng, 1, 3);
+        rotateTile(tile, turns);
+        tile.currentAngle = tile.targetAngle;
+        tile.pulseTime = 0;
+      }
     }
 
-    // Randomly rotate remaining rotatable tiles (path + distractors)
+    // Randomly rotate all non-picked rotatable tiles (loops, spurs, distractors)
     for (let y = 0; y < rows; y += 1) {
       for (let x = 0; x < cols; x += 1) {
         const tile = grid[y][x];
-        if (!isRotatableTrack(tile)) continue;
-        if (picked.includes(tile)) continue;
+        if (!hasMeaningfulRotation(tile) || scrambledSet.has(tile)) continue;
         const turns = randInt(rng, 0, 3);
         if (turns > 0) {
           rotateTile(tile, turns);
@@ -219,168 +584,235 @@ function scrambleBoard(board, rng) {
     }
 
     const check = evaluateBoard(board);
-    if (!check.isSolved) {
+    if (!check.isSolved && check.trains.every((t) => !t.isSolved)) {
       return;
     }
   }
 
-  // Deterministic guarantee: rotate first rotatable path tile off its solved state
-  for (const tile of rotatablePathTiles) {
-    rotateTile(tile, 1);
-    tile.currentAngle = tile.targetAngle;
-    tile.pulseTime = 0;
-    if (!evaluateBoard(board).isSolved) return;
+  // Deterministic guarantee: rotate a tile on any train that is still solved
+  for (let t = 0; t < rotatablePerTrain.length; t += 1) {
+    for (const tile of rotatablePerTrain[t]) {
+      const ev = evaluateBoard(board);
+      if (!ev.trains[t]?.isSolved) break;
+      if (isTileAlignedToSolution(tile)) {
+        rotateTile(tile, 1);
+        tile.currentAngle = tile.targetAngle;
+        tile.pulseTime = 0;
+      }
+    }
   }
 }
 
 /**
- * Generate a 100% solvable, never pre-solved infinite puzzle board.
+ * Generate a 100% solvable, never pre-solved 3D railway puzzle up to 20x20,
+ * supporting 1 or 2 trains, TEE/FOUR_WAY branch junctions, and scenic loops.
  */
 export function generateLevel({
   levelNumber = 1,
   mode = 'journey',
   themeId = null,
   lockedTheme = false,
+  gridSize = null,
+  trainCount = null,
   seed = null,
 } = {}) {
   const rng = seed !== null ? createSeededRng(seed) : Math.random;
-  const config = getLevelConfig(mode, levelNumber);
-  const theme =
+  const config = resolveLevelConfig({ mode, levelNumber, gridSize, trainCount });
+  const resolvedTheme =
     lockedTheme && themeId
       ? getThemeById(themeId)
       : themeId && mode !== 'journey'
         ? getThemeById(themeId)
-        : themeId && lockedTheme
-          ? getThemeById(themeId)
-          : getThemeForJourneyLevel(levelNumber);
+        : getThemeForJourneyLevel(levelNumber);
 
-  const resolvedTheme = lockedTheme && themeId ? getThemeById(themeId) : theme;
   const { cols, rows } = config;
-  const path = createPathForBoard(config, rng);
-  const grid = Array.from({ length: rows }, () => Array(cols).fill(null));
-  const pathSet = new Set(path.map((p) => `${p.x},${p.y}`));
-
-  // Pick internal waypoint indices cleanly spaced along the path
-  const waypointIndices = new Set();
-  const internalCount = Math.max(0, path.length - 2);
-  const desiredWaypoints = Math.min(config.waypoints || 0, Math.floor(internalCount / 2));
-  if (desiredWaypoints === 1 && internalCount >= 1) {
-    const mid = Math.floor(path.length / 2);
-    waypointIndices.add(mid);
-  } else if (desiredWaypoints >= 2 && internalCount >= 3) {
-    waypointIndices.add(Math.max(1, Math.floor(path.length / 3)));
-    waypointIndices.add(Math.min(path.length - 2, Math.floor((path.length * 2) / 3)));
+  const effectiveTrainCount = config.trainCount || 1;
+  const stations = pickStations(cols, rows, effectiveTrainCount, rng);
+  const stationSet = new Set();
+  for (const st of stations) {
+    stationSet.add(cellKey(st.start.x, st.start.y));
+    stationSet.add(cellKey(st.end.x, st.end.y));
   }
 
-  // Build START tile
-  const start = path[0];
-  const afterStart = path[1];
-  const startExitDir = directionBetween(start.x, start.y, afterStart.x, afterStart.y);
-  grid[start.y][start.x] = createTile({
-    x: start.x,
-    y: start.y,
-    type: TILE_TYPE.START,
-    rotation: 0,
-    solutionRotation: 0,
-    locked: true,
-    exitDir: startExitDir,
-    onSolutionPath: true,
-  });
+  const transitionsMap = new Map();
+  const existingTracks = new Set();
+  const trainSolutions = [];
+  const allRouteCells = [];
 
-  // Build END tile
-  const end = path[path.length - 1];
-  const beforeEnd = path[path.length - 2];
-  const endEnterDir = directionBetween(end.x, end.y, beforeEnd.x, beforeEnd.y);
-  grid[end.y][end.x] = createTile({
-    x: end.x,
-    y: end.y,
-    type: TILE_TYPE.END,
-    rotation: 0,
-    solutionRotation: 0,
-    locked: true,
-    entryDir: endEnterDir,
-    onSolutionPath: true,
-  });
+  for (const st of stations) {
+    const path = buildScenicRoute(
+      cols,
+      rows,
+      st.start,
+      st.end,
+      stationSet,
+      existingTracks,
+      rng
+    );
 
-  // Build intermediate solution tiles
-  let bridgeUsed = false;
-  let dualCount = 0;
-  let crossCount = 0;
-  const solutionPath = [{ x: start.x, y: start.y }];
+    const startExitDir = directionBetween(path[0].x, path[0].y, path[1].x, path[1].y);
+    const endEnterDir = directionBetween(
+      path[path.length - 1].x,
+      path[path.length - 1].y,
+      path[path.length - 2].x,
+      path[path.length - 2].y
+    );
 
-  for (let i = 1; i < path.length - 1; i += 1) {
-    const prev = path[i - 1];
-    const curr = path[i];
-    const next = path[i + 1];
+    for (let i = 1; i < path.length - 1; i += 1) {
+      const prev = path[i - 1];
+      const curr = path[i];
+      const next = path[i + 1];
+      const dIn = directionBetween(curr.x, curr.y, prev.x, prev.y);
+      const dOut = directionBetween(curr.x, curr.y, next.x, next.y);
+      addTransition(transitionsMap, curr.x, curr.y, dIn, dOut);
+      existingTracks.add(cellKey(curr.x, curr.y));
+      allRouteCells.push(curr);
+    }
 
-    const enterDir = directionBetween(curr.x, curr.y, prev.x, prev.y);
-    const exitDir = directionBetween(curr.x, curr.y, next.x, next.y);
-    let { type, rotation } = inferTileFromPorts(enterDir, exitDir);
-    const isWaypoint = waypointIndices.has(i);
+    trainSolutions.push({
+      trainIndex: st.trainIndex,
+      start: st.start,
+      end: st.end,
+      startExitDir,
+      endEnterDir,
+      path,
+    });
+  }
+
+  // Carve explicit loops (環迴) & branch sidings (分支路軌)
+  const carvedLoops = carveScenicLoops(
+    cols,
+    rows,
+    config.loops || 0,
+    allRouteCells,
+    stationSet,
+    transitionsMap,
+    rng
+  );
+  const carvedBranches = carveBranchSidings(
+    cols,
+    rows,
+    config.branches || 0,
+    allRouteCells,
+    stationSet,
+    transitionsMap,
+    rng
+  );
+
+  // Pick optional waypoints on internal non-shared tiles of each train's path
+  const waypointMap = new Map(); // cellKey -> trainIndex
+  const wpTarget = config.waypointsPerTrain || 0;
+  if (wpTarget > 0) {
+    for (const sol of trainSolutions) {
+      const midIdx = Math.floor(sol.path.length / 2);
+      for (let delta = 0; delta < Math.floor(sol.path.length / 3); delta += 1) {
+        const idx = midIdx + (delta % 2 === 0 ? delta : -delta);
+        if (idx <= 1 || idx >= sol.path.length - 2) continue;
+        const c = sol.path[idx];
+        const k = cellKey(c.x, c.y);
+        if (stationSet.has(k) || waypointMap.has(k)) continue;
+        const tr = transitionsMap.get(k) || [];
+        // Place waypoint cleanly on a 2-port straight/curve cell
+        if (new Set(tr.flat()).size === 2) {
+          waypointMap.set(k, sol.trainIndex);
+          break;
+        }
+      }
+    }
+  }
+
+  // Construct grid
+  const grid = Array.from({ length: rows }, () => Array(cols).fill(null));
+  const routeKeySet = new Set(allRouteCells.map((c) => cellKey(c.x, c.y)));
+
+  // Place START and END stations
+  for (const sol of trainSolutions) {
+    grid[sol.start.y][sol.start.x] = createTile({
+      x: sol.start.x,
+      y: sol.start.y,
+      type: TILE_TYPE.START,
+      rotation: 0,
+      solutionRotation: 0,
+      locked: true,
+      exitDir: sol.startExitDir,
+      trainIndex: sol.trainIndex,
+      onSolutionPath: true,
+    });
+    grid[sol.end.y][sol.end.x] = createTile({
+      x: sol.end.x,
+      y: sol.end.y,
+      type: TILE_TYPE.END,
+      rotation: 0,
+      solutionRotation: 0,
+      locked: true,
+      entryDir: sol.endEnterDir,
+      trainIndex: sol.trainIndex,
+      onSolutionPath: true,
+    });
+  }
+
+  // Place all track tiles from transitionsMap
+  let bridgesPlaced = 0;
+  const maxBridges = Math.max(1, Math.min(4, Math.floor(cols / 5)));
+
+  for (const [k, transitions] of transitionsMap.entries()) {
+    const [xs, ys] = k.split(',');
+    const x = Number(xs);
+    const y = Number(ys);
+    if (grid[y][x]) continue;
+
+    const { type, rotation } = inferTileFromTransitions(transitions);
+    const isWaypoint = waypointMap.has(k);
+    const waypointTrainIndex = isWaypoint ? waypointMap.get(k) : 0;
+
     let isBridge = false;
-
-    if (!isWaypoint && type === TILE_TYPE.CURVE && config.allowDual && dualCount < 2 && rng() < 0.35) {
-      type = TILE_TYPE.DUAL_CURVE;
-      dualCount += 1;
-    } else if (
+    if (
       !isWaypoint &&
       type === TILE_TYPE.STRAIGHT &&
       resolvedTheme.hasRiver &&
-      !bridgeUsed &&
-      rng() < 0.65
+      bridgesPlaced < maxBridges &&
+      rng() < 0.22
     ) {
       isBridge = true;
-      bridgeUsed = true;
-    } else if (
-      !isWaypoint &&
-      !isBridge &&
-      type === TILE_TYPE.STRAIGHT &&
-      config.allowCross &&
-      crossCount < 1 &&
-      rng() < 0.35
-    ) {
-      type = TILE_TYPE.CROSS;
-      crossCount += 1;
+      bridgesPlaced += 1;
     }
 
-    grid[curr.y][curr.x] = createTile({
-      x: curr.x,
-      y: curr.y,
+    grid[y][x] = createTile({
+      x,
+      y,
       type,
       rotation,
       solutionRotation: rotation,
       locked: false,
       isWaypoint,
+      waypointTrainIndex,
       isBridge,
       isWater: isBridge,
-      onSolutionPath: true,
+      onSolutionPath: routeKeySet.has(k),
     });
-    solutionPath.push({ x: curr.x, y: curr.y });
   }
-  solutionPath.push({ x: end.x, y: end.y });
 
-  // Fill remaining cells with scenery landmarks, river water, and distractor tracks
+  // Fill empty cells with river banks, realistic 3D scenery clusters, and distractor tracks
   const sceneryPool = resolvedTheme.sceneryKinds;
-  let sceneryIdx = 0;
+  let sceneryCounter = 0;
 
   for (let y = 0; y < rows; y += 1) {
     for (let x = 0; x < cols; x += 1) {
       if (grid[y][x]) continue;
 
-      // Check if adjacent to a bridge perpendicularly so the river looks continuous
-      let nearRiver = false;
+      let nearBridgeRiver = false;
       for (let d = 0; d < 4; d += 1) {
         const nx = x + DIR_DX[d];
         const ny = y + DIR_DY[d];
-        if (nx >= 0 && nx < cols && ny >= 0 && ny < rows && grid[ny][nx]?.isBridge) {
-          // If bridge runs vertically (rotation 0), river flows East/West
-          const bridgeVert = grid[ny][nx].solutionRotation % 2 === 0;
+        const nb = grid[ny]?.[nx];
+        if (nb && nb.isBridge) {
+          const bridgeVert = nb.solutionRotation % 2 === 0;
           const isPerp = bridgeVert ? d === 1 || d === 3 : d === 0 || d === 2;
-          if (isPerp) nearRiver = true;
+          if (isPerp) nearBridgeRiver = true;
         }
       }
 
-      if (nearRiver) {
+      if (nearBridgeRiver) {
         grid[y][x] = createTile({
           x,
           y,
@@ -392,29 +824,29 @@ export function generateLevel({
         continue;
       }
 
-      // Check if adjacent to path so distractor tracks look believable
-      let touchesPath = false;
+      let touchesTrack = false;
       for (let d = 0; d < 4; d += 1) {
         const nx = x + DIR_DX[d];
         const ny = y + DIR_DY[d];
-        if (pathSet.has(`${nx},${ny}`)) {
-          touchesPath = true;
+        if (transitionsMap.has(cellKey(nx, ny))) {
+          touchesTrack = true;
           break;
         }
       }
 
-      const placeTrack = touchesPath
-        ? rng() < config.distractorRatio
-        : rng() < config.distractorRatio * 0.4;
+      const ratio = config.distractorRatio ?? 0.36;
+      const placeDecoy = touchesTrack ? rng() < ratio : rng() < ratio * 0.25;
 
-      if (placeTrack) {
-        const trackRoll = rng();
+      if (placeDecoy) {
+        const roll = rng();
         const dType =
-          trackRoll < 0.62
+          roll < 0.45
             ? TILE_TYPE.CURVE
-            : trackRoll < 0.92
+            : roll < 0.72
               ? TILE_TYPE.STRAIGHT
-              : TILE_TYPE.DUAL_CURVE;
+              : roll < 0.9
+                ? TILE_TYPE.TEE
+                : TILE_TYPE.DUAL_CURVE;
         const rot = randInt(rng, 0, 3);
         grid[y][x] = createTile({
           x,
@@ -426,15 +858,27 @@ export function generateLevel({
           onSolutionPath: false,
         });
       } else {
-        const kind = sceneryPool[sceneryIdx % sceneryPool.length];
-        sceneryIdx += 1;
+        const kind = sceneryPool[sceneryCounter % sceneryPool.length];
+        sceneryCounter += 1;
         grid[y][x] = createTile({
           x,
           y,
           type: TILE_TYPE.SCENERY,
           locked: true,
           sceneryKind: kind,
+          elevation: 0.1 + rng() * 0.22,
         });
+      }
+    }
+  }
+
+  // Count branch & loop stats for HUD display
+  let branchTilesCount = 0;
+  for (let y = 0; y < rows; y += 1) {
+    for (let x = 0; x < cols; x += 1) {
+      const t = grid[y][x];
+      if (t && (t.type === TILE_TYPE.TEE || t.type === TILE_TYPE.FOUR_WAY || t.type === TILE_TYPE.CROSS)) {
+        branchTilesCount += 1;
       }
     }
   }
@@ -444,41 +888,65 @@ export function generateLevel({
     mode,
     cols,
     rows,
+    trainCount: trainSolutions.length,
     theme: resolvedTheme,
     grid,
-    solutionPath,
+    trainSolutions,
+    solutionPath: trainSolutions[0]?.path || [],
+    stats: {
+      loops: carvedLoops,
+      branches: Math.max(carvedBranches, branchTilesCount),
+    },
     movesCount: 0,
     hintsUsed: 0,
   };
 
-  // Sanity check that solved orientation passes evaluation
+  // Sanity check that solved orientation passes evaluation for ALL trains
   const solvedCheck = evaluateBoard(board);
   if (!solvedCheck.isSolved) {
-    throw new Error(`Generated level ${levelNumber} failed solved sanity check: ${solvedCheck.reason}`);
+    throw new Error(
+      `Generated ${cols}x${rows} level ${levelNumber} failed solved check: ${solvedCheck.reason}`
+    );
   }
 
-  // Scramble rotatable tiles and verify initial state is NOT pre-solved
   scrambleBoard(board, rng);
 
   return board;
 }
 
 /**
- * Find the next rotatable tile along the canonical solution path that isn't aligned yet.
+ * Find the next rotatable tile along any currently-unsolved train's solution path
+ * that is not yet aligned to its solutionRotation.
  */
-export function getHintTile(board) {
-  if (!board || !board.solutionPath) return null;
-  for (const step of board.solutionPath) {
-    const tile = board.grid[step.y][step.x];
-    if (isRotatableTrack(tile) && !isTileAlignedToSolution(tile)) {
-      return tile;
+export function getHintTile(board, evalResult = null) {
+  if (!board || !board.trainSolutions) return null;
+  const ev = evalResult || evaluateBoard(board);
+
+  for (const sol of board.trainSolutions) {
+    const trainEval = ev.trains.find((t) => t.trainIndex === sol.trainIndex);
+    if (trainEval && trainEval.isSolved) continue;
+    for (const step of sol.path) {
+      const tile = board.grid[step.y][step.x];
+      if (hasMeaningfulRotation(tile) && !isTileAlignedToSolution(tile)) {
+        return tile;
+      }
+    }
+  }
+
+  // Fallback: check all solution paths
+  for (const sol of board.trainSolutions) {
+    for (const step of sol.path) {
+      const tile = board.grid[step.y][step.x];
+      if (hasMeaningfulRotation(tile) && !isTileAlignedToSolution(tile)) {
+        return tile;
+      }
     }
   }
   return null;
 }
 
 /**
- * Temporarily verify that setting all tiles to their solutionRotation solves the board.
+ * Temporarily verify that setting all tiles to their solutionRotation solves the board for all trains.
  */
 export function verifySolutionExists(board) {
   const backup = [];
