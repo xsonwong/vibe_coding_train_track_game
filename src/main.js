@@ -1,4 +1,9 @@
-import { DIFFICULTY_MODES, GRID_SIZE_OPTIONS, TRAIN_LINE_COLORS } from './core/constants.js';
+import {
+  DIFFICULTY_MODES,
+  GRID_SIZE_OPTIONS,
+  MAX_TRAINS,
+  TRAIN_COUNT_OPTIONS,
+} from './core/constants.js';
 import { isRotatableTrack, isTileAlignedToSolution, rotateTile } from './core/tiles.js';
 import { buildTrainSpline, evaluateBoard } from './core/solver.js';
 import { generateLevel, getHintTile } from './core/generator.js';
@@ -10,7 +15,7 @@ import { Board3DRenderer } from './render/board3D.js';
 import { Train3DSystem } from './render/train3D.js';
 import { InputManager } from './input/inputManager.js';
 
-const STORAGE_KEY = 'world_rail_3d_save_v2';
+const STORAGE_KEY = 'world_rail_3d_save_v3';
 const AUTO_NEXT_DURATION_SEC = 4.0;
 
 function loadSavedState() {
@@ -39,7 +44,12 @@ class WorldRail3DGame {
       levelNumber: Math.max(1, Number(saved.levelNumber) || 1),
       mode: DIFFICULTY_MODES[saved.mode] ? saved.mode : 'journey',
       customGridSize: GRID_SIZE_OPTIONS.includes(saved.customGridSize) ? saved.customGridSize : null,
-      customTrainCount: saved.customTrainCount === 1 || saved.customTrainCount === 2 ? saved.customTrainCount : null,
+      customTrainCount:
+        Number.isInteger(saved.customTrainCount) &&
+        saved.customTrainCount >= 1 &&
+        saved.customTrainCount <= MAX_TRAINS
+          ? saved.customTrainCount
+          : null,
       themeId: saved.themeId || THEMES[0].id,
       lockedTheme: Boolean(saved.lockedTheme),
       autoAdvance: saved.autoAdvance !== undefined ? Boolean(saved.autoAdvance) : true,
@@ -56,7 +66,7 @@ class WorldRail3DGame {
     this.modalFocusIndex = 0;
     this.cursor = { x: 1, y: 1, active: true };
 
-    this.runningTrains = []; // { trainIndex, spline, dist, arrived, smokeTimer, previewSpline }
+    this.runningTrains = [];
     this.idlePreviewSplines = [];
     this.cameraFollowTrain = false;
     this.boostTimer = 0;
@@ -85,19 +95,11 @@ class WorldRail3DGame {
     this.dom = {
       hudFlag: document.getElementById('hud-flag'),
       hudCountryCity: document.getElementById('hud-country-city'),
-      hudTrainName: document.getElementById('hud-train-name'),
       hudLevelLabel: document.getElementById('hud-level-label'),
       hudGridBadge: document.getElementById('hud-grid-badge'),
-      hudModeBadge: document.getElementById('hud-mode-badge'),
       hudTrainsStatus: document.getElementById('hud-trains-status'),
       hudWaypointBadge: document.getElementById('hud-waypoint-badge'),
-      hudMusicTitle: document.getElementById('hud-music-title'),
-      hudMusicComposer: document.getElementById('hud-music-composer'),
-      lblGridSize: document.getElementById('lbl-grid-size'),
-      lblTrainCount: document.getElementById('lbl-train-count'),
-      btnMute: document.getElementById('btn-mute'),
-      gamepadStatus: document.getElementById('gamepad-status'),
-      gamepadStatusText: document.getElementById('gamepad-status-text'),
+      gamepadIndicator: document.getElementById('gamepad-indicator'),
       trainBanner: document.getElementById('train-banner'),
       trainBannerText: document.getElementById('train-banner-text'),
       celebrationModal: document.getElementById('celebration-modal'),
@@ -108,9 +110,13 @@ class WorldRail3DGame {
       statGrid: document.getElementById('stat-grid'),
       statMoves: document.getElementById('stat-moves'),
       chkAutoNext: document.getElementById('chk-auto-next'),
+      chkMenuAutoNext: document.getElementById('chk-menu-auto-next'),
+      chkFollowTrain: document.getElementById('chk-follow-train'),
       countdownTrack: document.getElementById('countdown-track'),
       countdownFill: document.getElementById('countdown-fill'),
-      passportModal: document.getElementById('passport-modal'),
+      menuModal: document.getElementById('menu-modal'),
+      menuBoardSummary: document.getElementById('menu-board-summary'),
+      btnMenuMute: document.getElementById('btn-menu-mute'),
       chkLockTheme: document.getElementById('chk-lock-theme'),
       gridSizePicker: document.getElementById('grid-size-picker'),
       trainCountPicker: document.getElementById('train-count-picker'),
@@ -131,19 +137,21 @@ class WorldRail3DGame {
       onNewLevel: () => this.regenerateCurrentLevel(),
       onNextMusic: () => this.cycleMusic(),
       onToggleMute: () => this.toggleMute(),
-      onTogglePassport: () => this.togglePassportModal(),
+      onTogglePassport: () => this.toggleMenuModal(),
       onSelectDifficulty: (modeId) => this.setDifficulty(modeId),
       onCameraPan: (rx, ry, dt) => this.scene3D.panByWorldInput(rx, ry, dt),
       onCameraOrbit: (dyaw, dpitch) => this.scene3D.orbitBy(dyaw, dpitch),
       onCameraZoom: (factor) => this.scene3D.zoomByFactor(factor),
       onCameraReset: () => {
         this.cameraFollowTrain = false;
+        this.dom.chkFollowTrain.checked = false;
         this.scene3D.fitBoard(false);
       },
       onToggleCameraFollow: () => {
         this.cameraFollowTrain = !this.cameraFollowTrain;
+        this.dom.chkFollowTrain.checked = this.cameraFollowTrain;
       },
-      onGamepadStatusChange: (connected, label) => this.updateGamepadHud(connected, label),
+      onGamepadStatusChange: (connected) => this.updateGamepadHud(connected),
     });
 
     this.bindUiEvents();
@@ -151,7 +159,9 @@ class WorldRail3DGame {
     this.input.attach();
 
     this.dom.chkAutoNext.checked = this.state.autoAdvance;
+    this.dom.chkMenuAutoNext.checked = this.state.autoAdvance;
     this.dom.chkLockTheme.checked = this.state.lockedTheme;
+    this.dom.chkFollowTrain.checked = this.cameraFollowTrain;
     this.renderSettingsGrids();
     this.updateMusicHud();
     this.startLevel(this.state.levelNumber);
@@ -170,7 +180,7 @@ class WorldRail3DGame {
   }
 
   getOpenModal() {
-    if (!this.dom.passportModal.hidden) return this.dom.passportModal;
+    if (!this.dom.menuModal.hidden) return this.dom.menuModal;
     if (!this.dom.celebrationModal.hidden) return this.dom.celebrationModal;
     return null;
   }
@@ -210,33 +220,13 @@ class WorldRail3DGame {
   bindUiEvents() {
     const unlock = () => this.sound.unlockAndStartMusic();
 
-    document.getElementById('btn-prev-country').addEventListener('click', () => {
+    document.getElementById('btn-menu-open').addEventListener('click', () => {
       unlock();
-      this.switchThemeByDelta(-1);
+      this.openMenuModal();
     });
-    document.getElementById('btn-next-country').addEventListener('click', () => {
+    document.getElementById('btn-close-menu').addEventListener('click', () => {
       unlock();
-      this.switchThemeByDelta(1);
-    });
-    document.getElementById('btn-passport-header').addEventListener('click', () => {
-      unlock();
-      this.openPassportModal();
-    });
-    document.getElementById('btn-passport-open').addEventListener('click', () => {
-      unlock();
-      this.openPassportModal();
-    });
-    document.getElementById('btn-close-passport').addEventListener('click', () => {
-      unlock();
-      this.closePassportModal();
-    });
-    document.getElementById('btn-next-music').addEventListener('click', () => {
-      unlock();
-      this.cycleMusic();
-    });
-    document.getElementById('btn-mute').addEventListener('click', () => {
-      unlock();
-      this.toggleMute();
+      this.closeMenuModal();
     });
     document.getElementById('btn-hint').addEventListener('click', () => {
       unlock();
@@ -246,18 +236,32 @@ class WorldRail3DGame {
       unlock();
       this.regenerateCurrentLevel();
     });
-    document.getElementById('btn-grid-size').addEventListener('click', () => {
-      unlock();
-      this.cycleGridSize();
+    document.getElementById('btn-cam-reset').addEventListener('click', () => {
+      this.cameraFollowTrain = false;
+      this.dom.chkFollowTrain.checked = false;
+      this.scene3D.fitBoard(false);
     });
-    document.getElementById('btn-train-count').addEventListener('click', () => {
+    document.getElementById('btn-cam-in').addEventListener('click', () => this.scene3D.zoomByFactor(0.82));
+    document.getElementById('btn-cam-out').addEventListener('click', () => this.scene3D.zoomByFactor(1.22));
+
+    // Menu internal controls
+    document.getElementById('btn-menu-next-music').addEventListener('click', () => {
       unlock();
-      this.cycleTrainCount();
+      this.cycleMusic();
     });
-    document.getElementById('btn-mode').addEventListener('click', () => {
+    document.getElementById('btn-menu-mute').addEventListener('click', () => {
       unlock();
-      this.cycleDifficulty();
+      this.toggleMute();
     });
+    document.getElementById('btn-menu-orbit-l').addEventListener('click', () => this.scene3D.orbitBy(-0.4, 0));
+    document.getElementById('btn-menu-orbit-r').addEventListener('click', () => this.scene3D.orbitBy(0.4, 0));
+    document.getElementById('btn-menu-reset-cam').addEventListener('click', () => {
+      this.cameraFollowTrain = false;
+      this.dom.chkFollowTrain.checked = false;
+      this.scene3D.fitBoard(false);
+    });
+
+    // Celebration modal buttons
     document.getElementById('btn-next-level').addEventListener('click', () => {
       unlock();
       this.advanceToNextLevel();
@@ -267,20 +271,18 @@ class WorldRail3DGame {
       this.replayCurrentMap();
     });
 
-    // Camera quick dock
-    document.getElementById('btn-cam-in').addEventListener('click', () => this.scene3D.zoomByFactor(0.82));
-    document.getElementById('btn-cam-out').addEventListener('click', () => this.scene3D.zoomByFactor(1.22));
-    document.getElementById('btn-cam-orbit-l').addEventListener('click', () => this.scene3D.orbitBy(-0.35, 0));
-    document.getElementById('btn-cam-orbit-r').addEventListener('click', () => this.scene3D.orbitBy(0.35, 0));
-    document.getElementById('btn-cam-reset').addEventListener('click', () => {
-      this.cameraFollowTrain = false;
-      this.scene3D.fitBoard(false);
-    });
-
-    this.dom.chkAutoNext.addEventListener('change', () => {
-      this.state.autoAdvance = this.dom.chkAutoNext.checked;
-      this.dom.countdownTrack.hidden = !this.state.autoAdvance;
+    const syncAutoAdvance = (checked) => {
+      this.state.autoAdvance = checked;
+      this.dom.chkAutoNext.checked = checked;
+      this.dom.chkMenuAutoNext.checked = checked;
+      this.dom.countdownTrack.hidden = !checked;
       this.persist();
+    };
+    this.dom.chkAutoNext.addEventListener('change', () => syncAutoAdvance(this.dom.chkAutoNext.checked));
+    this.dom.chkMenuAutoNext.addEventListener('change', () => syncAutoAdvance(this.dom.chkMenuAutoNext.checked));
+
+    this.dom.chkFollowTrain.addEventListener('change', () => {
+      this.cameraFollowTrain = this.dom.chkFollowTrain.checked;
     });
 
     this.dom.chkLockTheme.addEventListener('change', () => {
@@ -288,13 +290,13 @@ class WorldRail3DGame {
       this.persist();
     });
 
-    this.dom.passportModal.addEventListener('click', (e) => {
-      if (e.target === this.dom.passportModal) {
-        this.closePassportModal();
+    this.dom.menuModal.addEventListener('click', (e) => {
+      if (e.target === this.dom.menuModal) {
+        this.closeMenuModal();
       }
     });
 
-    // 3D Canvas Pointer Controls: Click = Rotate, Drag = Pan (or Right-Drag / Shift+Drag = Orbit), Wheel = Zoom
+    // 3D Canvas Pointer Controls
     this.canvas.addEventListener('pointerdown', (e) => {
       unlock();
       this.pointerState.down = true;
@@ -320,11 +322,12 @@ class WorldRail3DGame {
           const dy = e.clientY - this.pointerState.lastY;
           const rect = this.canvas.getBoundingClientRect();
           if (this.pointerState.button === 2 || this.pointerState.shiftKey) {
-            // Orbit 3D camera
             this.scene3D.orbitBy(-dx * 0.007, dy * 0.005);
           } else {
-            // Pan 3D camera across board
-            this.scene3D.panByScreenDelta(dx / Math.max(320, rect.width), dy / Math.max(240, rect.height));
+            this.scene3D.panByScreenDelta(
+              dx / Math.max(320, rect.width),
+              dy / Math.max(240, rect.height)
+            );
           }
         }
         this.pointerState.lastX = e.clientX;
@@ -332,7 +335,6 @@ class WorldRail3DGame {
         return;
       }
 
-      // Hover highlight tile under cursor
       const cell = this.scene3D.pickTile(e.clientX, e.clientY);
       if (cell) {
         this.cursor.x = cell.x;
@@ -370,9 +372,7 @@ class WorldRail3DGame {
       this.rotateAt(cell.x, cell.y, btn === 2 ? -1 : 1);
     });
 
-    this.canvas.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-    });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     this.canvas.addEventListener(
       'wheel',
@@ -418,12 +418,10 @@ class WorldRail3DGame {
     this.runningTrains = [];
     this.boostTimer = 0;
 
-    // Build 3D scene frame, tracks, landmarks, and multi-trains
     this.scene3D.configureBoardFrame(this.board.cols, this.board.rows, this.board.theme);
     this.board3D.buildBoard(this.board);
     this.train3D.buildTrainsForBoard(this.board);
 
-    // Precompute idle preview splines so each locomotive sits cleanly inside its Departure station
     this.idlePreviewSplines = this.evalResult.trains.map((t) => {
       const startStep = t.routeSteps?.[0];
       return startStep ? buildTrainSpline([startStep], 1) : null;
@@ -440,7 +438,7 @@ class WorldRail3DGame {
       };
     }
 
-    if (this.dom.passportModal.hidden) {
+    if (this.dom.menuModal.hidden) {
       this.focusArea = 'board';
       this.clearDomFocusHighlight();
     }
@@ -452,31 +450,24 @@ class WorldRail3DGame {
   updateHud() {
     if (!this.board) return;
     const t = this.board.theme;
-    const modeCfg = DIFFICULTY_MODES[this.state.mode] || DIFFICULTY_MODES.journey;
 
     this.dom.hudFlag.textContent = t.flag;
     this.dom.hudCountryCity.textContent = `${t.country}・${t.city}`;
-    this.dom.hudTrainName.textContent = t.trainName;
     this.dom.hudLevelLabel.textContent = `第 ${this.state.levelNumber} 關`;
-    this.dom.hudGridBadge.textContent = `${this.board.cols}×${this.board.rows} · 分支${this.board.stats.branches} · 環迴${this.board.stats.loops}`;
-    this.dom.hudModeBadge.textContent = `${modeCfg.icon} ${modeCfg.label}`;
+    this.dom.hudGridBadge.textContent = `${this.board.cols}×${this.board.rows}`;
+    this.dom.menuBoardSummary.textContent = `目前：${this.board.cols}×${this.board.rows} · ${this.board.trainCount} 車 · 分支 ${this.board.stats.branches} · 環迴 ${this.board.stats.loops}`;
 
-    this.dom.lblGridSize.textContent = this.state.customGridSize
-      ? `${this.state.customGridSize}×${this.state.customGridSize}`
-      : '自動';
-    this.dom.lblTrainCount.textContent = this.state.customTrainCount
-      ? `${this.state.customTrainCount} 架車`
-      : '自動';
-
-    // Per-train live connection pills ("只要條路通一定返到屋企")
     this.dom.hudTrainsStatus.innerHTML = '';
     if (this.evalResult?.trains) {
       for (const tr of this.evalResult.trains) {
         const pill = document.createElement('span');
         pill.className = `train-status-pill line-${tr.trainIndex}${tr.isSolved ? ' solved' : ''}`;
         pill.textContent = tr.isSolved
-          ? `${tr.trainIndex + 1}號車 ✓ 路通`
-          : `${tr.trainIndex + 1}號車 ○ 待接`;
+          ? `${tr.trainIndex + 1} ✓`
+          : `${tr.trainIndex + 1} ○`;
+        pill.title = tr.isSolved
+          ? `${tr.trainIndex + 1} 號車路線已接通`
+          : `${tr.trainIndex + 1} 號車尚未接通終點`;
         this.dom.hudTrainsStatus.appendChild(pill);
       }
     }
@@ -491,21 +482,13 @@ class WorldRail3DGame {
 
   updateMusicHud() {
     const score = this.sound.getCurrentScore();
-    this.dom.hudMusicTitle.textContent = score.title;
-    this.dom.hudMusicComposer.textContent = score.composer;
-    this.dom.btnMute.textContent = this.state.muted ? '🔇' : '🔊';
+    this.dom.btnMenuMute.textContent = this.state.muted
+      ? '🔇 已靜音'
+      : `🔊 ${score.title}`;
   }
 
-  updateGamepadHud(connected, label) {
-    if (connected) {
-      this.dom.gamepadStatus.classList.add('connected');
-      this.dom.gamepadStatusText.textContent = label.toLowerCase().includes('xbox')
-        ? 'Xbox 手掣'
-        : '遊戲手掣';
-    } else {
-      this.dom.gamepadStatus.classList.remove('connected');
-      this.dom.gamepadStatusText.textContent = '鍵盤 / 滑鼠';
-    }
+  updateGamepadHud(connected) {
+    this.dom.gamepadIndicator.hidden = !connected;
   }
 
   rotateAt(x, y, deltaSteps) {
@@ -550,11 +533,11 @@ class WorldRail3DGame {
       };
     });
 
-    const msg =
-      this.runningTrains.length > 1
-        ? `🚆 雙列車全線貫通！1號與2號列車正自動避讓並沿智慧路線返抵屋企（按 [A]/[空白鍵] 鳴笛加速）`
-        : `🚂 ${this.board.theme.trainName} 出發！沿分支與環迴智慧返抵屋企（按 [A]/[空白鍵] 鳴笛加速）`;
-    this.dom.trainBannerText.textContent = msg;
+    const count = this.runningTrains.length;
+    this.dom.trainBannerText.textContent =
+      count > 1
+        ? `🚆 全線貫通！${count} 架列車正自動避讓並沿智慧路線駛返終點（按 A / 空白鍵鳴笛加速）`
+        : `🚂 ${this.board.theme.trainName} 出發！沿路線智慧駛返終點（按 A / 空白鍵鳴笛加速）`;
     this.dom.trainBanner.hidden = false;
 
     this.sound.playRouteConnected();
@@ -571,14 +554,18 @@ class WorldRail3DGame {
     this.boostTimer = 0.9;
     this.sound.playTrainWhistle(this.board.theme.trainType);
     this.input.rumble(45, 0.18, 0.08);
-    for (const rt of this.runningTrains) {
-      if (!rt.arrived && rt.lastWorldPos) {
-        this.train3D.spawnSmoke(
-          rt.lastWorldPos.worldX,
-          rt.lastWorldPos.worldY,
-          rt.lastWorldPos.worldZ,
-          this.board.theme.trainType
-        );
+    // Electric trains NEVER emit smoke! Only steam & diesel emit a boost puff.
+    if (this.board.theme.emitsSmoke) {
+      for (const rt of this.runningTrains) {
+        if (!rt.arrived && rt.lastWorldPos) {
+          this.train3D.spawnSmoke(
+            rt.lastWorldPos.worldX,
+            rt.lastWorldPos.worldY,
+            rt.lastWorldPos.worldZ,
+            this.board.theme.trainType,
+            true
+          );
+        }
       }
     }
   }
@@ -602,14 +589,13 @@ class WorldRail3DGame {
     this.persist();
     this.renderSettingsGrids();
 
+    const n = this.board.trainCount;
     this.dom.celebrationStamp.textContent = `${t.flag} ${t.country} 鐵道印章 +1`;
     this.dom.celebrationTitle.textContent =
-      this.board.trainCount > 1
-        ? `雙列車全數返抵 ${t.city} 屋企！`
-        : `順利抵達 ${t.city} 車站！`;
-    this.dom.celebrationSubtitle.textContent = `${t.trainName} 已完成 ${this.board.cols}×${this.board.rows} 路線調度。`;
+      n > 1 ? `${n} 架列車全數安全返抵 ${t.city} 終點！` : `順利抵達 ${t.city} 終點站！`;
+    this.dom.celebrationSubtitle.textContent = `${t.trainName} 已完成 ${this.board.cols}×${this.board.rows} 調度旅程。`;
     this.dom.statLevel.textContent = `第 ${this.state.levelNumber} 關`;
-    this.dom.statGrid.textContent = `${this.board.cols}×${this.board.rows} · ${this.board.trainCount}車`;
+    this.dom.statGrid.textContent = `${this.board.cols}×${this.board.rows} · ${n}車`;
     this.dom.statMoves.textContent = `${this.board.movesCount} 次`;
 
     this.autoNextRemaining = AUTO_NEXT_DURATION_SEC;
@@ -649,17 +635,10 @@ class WorldRail3DGame {
   setDifficulty(modeId) {
     if (!DIFFICULTY_MODES[modeId]) return;
     this.state.mode = modeId;
-    // Clear custom overrides when user picks an explicit preset mode so e.g. 20x20 takes effect immediately
     this.state.customGridSize = null;
     this.state.customTrainCount = null;
     this.persist();
     this.startLevel(this.state.levelNumber, this.state.lockedTheme);
-  }
-
-  cycleDifficulty() {
-    const order = ['journey', 'classic', 'dual', 'loop_hub', 'mega20'];
-    const idx = order.indexOf(this.state.mode);
-    this.setDifficulty(order[(idx + 1) % order.length]);
   }
 
   setCustomGridSize(size) {
@@ -668,22 +647,10 @@ class WorldRail3DGame {
     this.startLevel(this.state.levelNumber, this.state.lockedTheme);
   }
 
-  cycleGridSize() {
-    const cycle = [null, 6, 8, 10, 14, 20];
-    const idx = cycle.indexOf(this.state.customGridSize);
-    this.setCustomGridSize(cycle[(idx + 1) % cycle.length]);
-  }
-
   setCustomTrainCount(count) {
     this.state.customTrainCount = count;
     this.persist();
     this.startLevel(this.state.levelNumber, this.state.lockedTheme);
-  }
-
-  cycleTrainCount() {
-    const cycle = [null, 1, 2];
-    const idx = cycle.indexOf(this.state.customTrainCount);
-    this.setCustomTrainCount(cycle[(idx + 1) % cycle.length]);
   }
 
   cycleMusic() {
@@ -710,35 +677,34 @@ class WorldRail3DGame {
     this.updateMusicHud();
   }
 
-  openPassportModal() {
+  openMenuModal() {
     this.renderSettingsGrids();
-    this.dom.passportModal.hidden = false;
+    this.dom.menuModal.hidden = false;
     this.focusArea = 'modal';
     this.modalFocusIndex = 0;
     this.applyDomFocusHighlight();
   }
 
-  closePassportModal() {
-    this.dom.passportModal.hidden = true;
+  closeMenuModal() {
+    this.dom.menuModal.hidden = true;
     this.focusArea = this.dom.celebrationModal.hidden ? 'board' : 'modal';
     this.modalFocusIndex = 0;
     this.applyDomFocusHighlight();
   }
 
-  togglePassportModal() {
-    if (this.dom.passportModal.hidden) this.openPassportModal();
-    else this.closePassportModal();
+  toggleMenuModal() {
+    if (this.dom.menuModal.hidden) this.openMenuModal();
+    else this.closeMenuModal();
   }
 
   renderSettingsGrids() {
     // Grid Size Picker (Auto + 6x6 .. 20x20)
     this.dom.gridSizePicker.innerHTML = '';
-    const sizeOpts = [null, ...GRID_SIZE_OPTIONS];
-    for (const sz of sizeOpts) {
+    for (const sz of [null, ...GRID_SIZE_OPTIONS]) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `picker-btn modal-nav${this.state.customGridSize === sz ? ' active' : ''}`;
-      btn.textContent = sz === null ? '自動尺寸' : `${sz}×${sz}`;
+      btn.textContent = sz === null ? '自動' : `${sz}×${sz}`;
       btn.addEventListener('click', () => {
         this.sound.unlockAndStartMusic();
         this.setCustomGridSize(sz);
@@ -746,13 +712,13 @@ class WorldRail3DGame {
       this.dom.gridSizePicker.appendChild(btn);
     }
 
-    // Train Count Picker (Auto / 1 Train / 2 Trains)
+    // Train Count Picker (Auto + 1..5 trains)
     this.dom.trainCountPicker.innerHTML = '';
-    for (const tc of [null, 1, 2]) {
+    for (const tc of [null, ...TRAIN_COUNT_OPTIONS]) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `picker-btn modal-nav${this.state.customTrainCount === tc ? ' active' : ''}`;
-      btn.textContent = tc === null ? '自動列車數' : tc === 1 ? '🚂 單車' : '🚆 雙車調度';
+      btn.textContent = tc === null ? '自動' : `${tc} 架車`;
       btn.addEventListener('click', () => {
         this.sound.unlockAndStartMusic();
         this.setCustomTrainCount(tc);
@@ -760,12 +726,12 @@ class WorldRail3DGame {
       this.dom.trainCountPicker.appendChild(btn);
     }
 
-    // Difficulty Presets
+    // Difficulty Presets (6 presets up to 20x20 5-train)
     this.dom.difficultyGrid.innerHTML = '';
     for (const mode of Object.values(DIFFICULTY_MODES)) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `diff-option modal-nav${mode.id === this.state.mode && !this.state.customGridSize ? ' active' : ''}`;
+      btn.className = `diff-option modal-nav${mode.id === this.state.mode && !this.state.customGridSize && !this.state.customTrainCount ? ' active' : ''}`;
       btn.innerHTML = `
         <strong>${mode.icon} ${mode.label}</strong>
         <small>${mode.description}</small>
@@ -773,30 +739,34 @@ class WorldRail3DGame {
       btn.addEventListener('click', () => {
         this.sound.unlockAndStartMusic();
         this.setDifficulty(mode.id);
-        this.closePassportModal();
+        this.closeMenuModal();
       });
       this.dom.difficultyGrid.appendChild(btn);
     }
 
-    // Countries
+    // Countries (showing electric no-smoke vs steam/diesel label)
     this.dom.countryGrid.innerHTML = '';
     for (const t of THEMES) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `country-option modal-nav${t.id === this.state.themeId ? ' active' : ''}`;
       const count = this.state.stamps[t.id] || 0;
+      const propulsion = t.emitsSmoke
+        ? t.trainType === 'steam'
+          ? '💨 蒸汽動力'
+          : '💨 柴油動力'
+        : '⚡ 電力無煙';
       btn.innerHTML = `
         <div class="country-option-top">
           <span>${t.flag} ${t.country}</span>
           <span class="stamp-count">🛂 ${count}</span>
         </div>
-        <small>${t.city}</small>
-        <small>${t.trainName}</small>
+        <small>${t.city} · ${propulsion}</small>
       `;
       btn.addEventListener('click', () => {
         this.sound.unlockAndStartMusic();
         this.selectTheme(t.id);
-        this.closePassportModal();
+        this.closeMenuModal();
       });
       this.dom.countryGrid.appendChild(btn);
     }
@@ -915,8 +885,8 @@ class WorldRail3DGame {
   }
 
   handleBackOrClose() {
-    if (!this.dom.passportModal.hidden) {
-      this.closePassportModal();
+    if (!this.dom.menuModal.hidden) {
+      this.closeMenuModal();
       return;
     }
     if (!this.dom.celebrationModal.hidden) {
@@ -944,7 +914,6 @@ class WorldRail3DGame {
     this.clearDomFocusHighlight();
     this.board.hintsUsed += 1;
 
-    // Smoothly focus camera on hinted tile (especially helpful on 20x20!)
     this.scene3D.focusOnGridCell(hintTile.x, hintTile.y, false);
 
     while (!isTileAlignedToSolution(hintTile)) {
@@ -961,8 +930,8 @@ class WorldRail3DGame {
   }
 
   /**
-   * Automatic railway block-signal spacing: if Train B's locomotive approaches a tile currently
-   * occupied by Train A, Train B smoothly yields until the junction clears so they never collide.
+   * Deadlock-free priority railway block signal: lower-index trains hold priority while
+   * higher-index trains smoothly yield before shared junctions until the track clears.
    */
   _computeBlockSignalFactor(trainIdx) {
     const self = this.runningTrains[trainIdx];
@@ -976,7 +945,7 @@ class WorldRail3DGame {
         const oPose = other.spline.sampleAtDistance(Math.max(0, other.dist + offset));
         const d = Math.hypot(myPose.x - oPose.x, myPose.y - oPose.y);
         if (d < 1.18) {
-          return 0.06; // Yield smoothly at virtual railway block signal
+          return 0.06;
         }
       }
     }
@@ -996,9 +965,9 @@ class WorldRail3DGame {
           if (this.boostTimer > 0) {
             this.boostTimer = Math.max(0, this.boostTimer - dt);
           }
-          // Scale speed gently with board size so even 20x20 journeys feel brisk and enjoyable
           const sizeSpeedBoost = 1 + Math.max(0, (this.board.cols - 8) * 0.085);
-          const baseSpeed = 1.85 * sizeSpeedBoost * (this.boostTimer > 0 ? 1.8 : 1.0);
+          const baseSpeed = 1.95 * sizeSpeedBoost * (this.boostTimer > 0 ? 1.8 : 1.0);
+          const emitsSmoke = Boolean(this.board.theme.emitsSmoke);
           let allArrived = true;
 
           for (let i = 0; i < this.runningTrains.length; i += 1) {
@@ -1022,12 +991,19 @@ class WorldRail3DGame {
             );
             rt.lastWorldPos = pos;
 
-            if (!rt.arrived && pos) {
+            // Only emit smoke for Steam / Diesel locomotives; Electric trains emit ZERO smoke!
+            if (emitsSmoke && !rt.arrived && pos) {
               rt.smokeTimer += dt;
-              const interval = this.board.theme.trainType === 'steam' ? 0.12 : 0.25;
+              const interval = this.board.theme.trainType === 'steam' ? 0.12 : 0.24;
               if (rt.smokeTimer >= interval) {
                 rt.smokeTimer = 0;
-                this.train3D.spawnSmoke(pos.worldX, pos.worldY, pos.worldZ, this.board.theme.trainType);
+                this.train3D.spawnSmoke(
+                  pos.worldX,
+                  pos.worldY,
+                  pos.worldZ,
+                  this.board.theme.trainType,
+                  true
+                );
               }
             }
           }
@@ -1052,7 +1028,7 @@ class WorldRail3DGame {
               this.train3D.positionTrain(i, sp, 0.18, this.board.cols, this.board.rows);
             }
           }
-        } else if (this.phase === 'ARRIVED' && this.state.autoAdvance && this.dom.passportModal.hidden) {
+        } else if (this.phase === 'ARRIVED' && this.state.autoAdvance && this.dom.menuModal.hidden) {
           this.autoNextRemaining = Math.max(0, this.autoNextRemaining - dt);
           const pct = (this.autoNextRemaining / AUTO_NEXT_DURATION_SEC) * 100;
           this.dom.countdownFill.style.width = `${pct.toFixed(1)}%`;

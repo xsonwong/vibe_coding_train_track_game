@@ -348,9 +348,12 @@ export class InputManager {
         this.handlers.onSelectDifficulty?.('dual');
         break;
       case 'Digit4':
-        this.handlers.onSelectDifficulty?.('loop_hub');
+        this.handlers.onSelectDifficulty?.('triple');
         break;
       case 'Digit5':
+        this.handlers.onSelectDifficulty?.('quad');
+        break;
+      case 'Digit6':
         this.handlers.onSelectDifficulty?.('mega20');
         break;
       default:
