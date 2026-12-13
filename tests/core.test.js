@@ -13,6 +13,11 @@ import {
 import { buildTrainSpline, evaluateBoard } from '../src/core/solver.js';
 import { generateLevel, getHintTile, verifySolutionExists } from '../src/core/generator.js';
 import { THEMES } from '../src/data/themes.js';
+import {
+  XBOX_BUTTON,
+  detectRisingButtons,
+  extractGamepadNavDirection,
+} from '../src/input/inputManager.js';
 
 test('rotateDir and getRotatedConnections map ports clockwise consistently', () => {
   assert.equal(rotateDir(DIR.NORTH, 0), DIR.NORTH);
@@ -164,4 +169,43 @@ test('buildTrainSpline produces continuous positions across straight and 90-degr
   const behind = spline.sampleAtDistance(-40);
   assert.ok(Math.abs(behind.x - 10) < 1e-6);
   assert.ok(Math.abs(behind.y - 50) < 1e-6);
+});
+
+test('extractGamepadNavDirection handles D-pad priority and analog stick deadzone', () => {
+  const mkPad = (pressedIndices = [], axes = [0, 0]) => {
+    const buttons = Array.from({ length: 16 }, (_, idx) => ({
+      pressed: pressedIndices.includes(idx),
+      value: pressedIndices.includes(idx) ? 1 : 0,
+    }));
+    return { buttons, axes };
+  };
+
+  assert.equal(extractGamepadNavDirection(mkPad([], [0.2, -0.3])), null);
+  assert.equal(extractGamepadNavDirection(mkPad([], [0.85, 0.1])), 'right');
+  assert.equal(extractGamepadNavDirection(mkPad([], [-0.75, 0.2])), 'left');
+  assert.equal(extractGamepadNavDirection(mkPad([], [0.1, -0.9])), 'up');
+  assert.equal(extractGamepadNavDirection(mkPad([], [0.1, 0.8])), 'down');
+  assert.equal(extractGamepadNavDirection(mkPad([XBOX_BUTTON.DPAD_LEFT], [0.9, 0])), 'left');
+});
+
+test('detectRisingButtons triggers only on fresh button presses', () => {
+  const prev = {};
+  const padFrame1 = {
+    buttons: Array.from({ length: 16 }, (_, idx) => ({
+      pressed: idx === XBOX_BUTTON.A || idx === XBOX_BUTTON.RB,
+      value: idx === XBOX_BUTTON.A || idx === XBOX_BUTTON.RB ? 1 : 0,
+    })),
+  };
+  assert.deepEqual(detectRisingButtons(padFrame1, prev), [XBOX_BUTTON.A, XBOX_BUTTON.RB]);
+  // Holding same buttons on frame 2 should not re-trigger
+  assert.deepEqual(detectRisingButtons(padFrame1, prev), []);
+
+  // Release A, keep RB, press X
+  const padFrame3 = {
+    buttons: Array.from({ length: 16 }, (_, idx) => ({
+      pressed: idx === XBOX_BUTTON.X || idx === XBOX_BUTTON.RB,
+      value: idx === XBOX_BUTTON.X || idx === XBOX_BUTTON.RB ? 1 : 0,
+    })),
+  };
+  assert.deepEqual(detectRisingButtons(padFrame3, prev), [XBOX_BUTTON.X]);
 });

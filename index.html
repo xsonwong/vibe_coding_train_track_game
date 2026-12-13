@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="description" content="世界鐵道小鎮 World Rail Relax — 適合小朋友與親子同樂的無限隨機關卡旋轉路軌火車益智遊戲，支援各國火車場景、古典音樂及 Xbox Edge 手掣與鍵盤滑鼠操作。" />
+  <title>世界鐵道小鎮 World Rail Relax — 益智火車路軌遊戲</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles/main.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <!-- Top HUD Bar -->
+    <header class="hud-top">
+      <div class="hud-group hud-brand-country">
+        <div class="brand-badge">
+          <span class="brand-icon" aria-hidden="true">🚂</span>
+          <h1 class="brand-title">世界鐵道小鎮</h1>
+        </div>
+
+        <div class="country-switcher" role="group" aria-label="切換國家火車與場景">
+          <button id="btn-prev-country" class="icon-btn toolbar-nav" type="button" title="上一個國家 (LB / [)">
+            ◀ <span class="kbd-chip">LB</span>
+          </button>
+          <button id="btn-passport-header" class="country-pill toolbar-nav" type="button" title="打開世界鐵道護照">
+            <span id="hud-flag" class="country-flag">🇯🇵</span>
+            <span class="country-meta">
+              <strong id="hud-country-city">日本・東京・櫻花富士</strong>
+              <small id="hud-train-name">新幹線 N700S 子彈列車</small>
+            </span>
+          </button>
+          <button id="btn-next-country" class="icon-btn toolbar-nav" type="button" title="下一個國家 (RB / ])">
+            <span class="kbd-chip">RB</span> ▶
+          </button>
+        </div>
+      </div>
+
+      <div class="hud-group hud-level-status">
+        <div class="level-card">
+          <span id="hud-level-label" class="level-number">第 1 關</span>
+          <span id="hud-mode-badge" class="mode-badge">♾️ 無限環遊</span>
+          <span id="hud-waypoint-badge" class="waypoint-badge" hidden>⭐ 0/1</span>
+        </div>
+      </div>
+
+      <div class="hud-group hud-audio-pad">
+        <div class="music-pill" title="古典背景音樂">
+          <span class="music-note" aria-hidden="true">🎼</span>
+          <div class="music-info">
+            <strong id="hud-music-title">G大調小步舞曲</strong>
+            <small id="hud-music-composer">巴哈 Bach</small>
+          </div>
+          <button id="btn-next-music" class="mini-btn toolbar-nav" type="button" title="下一首古典音樂 (T / View)">⏭️</button>
+          <button id="btn-mute" class="mini-btn toolbar-nav" type="button" title="靜音切換 (M)">🔊</button>
+        </div>
+
+        <div id="gamepad-status" class="gamepad-pill" aria-live="polite">
+          <span class="pad-dot"></span>
+          <span id="gamepad-status-text">鍵盤 / 滑鼠模式</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Interactive Diorama Canvas Stage -->
+    <main class="stage-wrap">
+      <canvas id="game-canvas" aria-label="火車路軌益智棋盤"></canvas>
+
+      <div id="train-banner" class="train-banner" hidden>
+        <span id="train-banner-text">🚂 火車鳴笛出發中！按 [A] / [空白鍵] 或點擊火車鳴笛加速！</span>
+      </div>
+    </main>
+
+    <!-- Bottom Action Dock & Xbox/PC Control Guide -->
+    <footer class="hud-bottom">
+      <div class="action-dock">
+        <button id="btn-hint" class="action-btn btn-warm toolbar-nav" type="button">
+          💡 提示轉正 <span class="kbd-chip">Y / H</span>
+        </button>
+        <button id="btn-new-level" class="action-btn toolbar-nav" type="button">
+          🎲 換新地圖 <span class="kbd-chip">RT / R</span>
+        </button>
+        <button id="btn-mode" class="action-btn toolbar-nav" type="button">
+          🎚️ 切換難度 <span class="kbd-chip">1-4</span>
+        </button>
+        <button id="btn-passport-open" class="action-btn btn-emerald toolbar-nav" type="button">
+          🛂 世界護照 <span class="kbd-chip">☰ Menu</span>
+        </button>
+      </div>
+
+      <div class="controls-strip">
+        <span><strong>🎮 Xbox Edge 手掣：</strong>十字鍵 / 左搖桿移動 · <kbd>A</kbd> 順時針 · <kbd>X</kbd> / <kbd>LT</kbd> 逆時針 · <kbd>LB</kbd><kbd>RB</kbd> 換國家（按任意鍵啟動；長按 ☰ Menu 切換遊戲控制項模式）</span>
+        <span class="sep">|</span>
+        <span><strong>🖱️ 電腦：</strong>左鍵 / <kbd>Space</kbd> 順時針 · 右鍵 / <kbd>Q</kbd> 逆時針 · <kbd>WASD</kbd>/方向鍵移動</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Arrival Celebration Overlay -->
+  <div id="celebration-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="celebration-title">
+    <div class="modal-card celebration-card">
+      <div class="stamp-ribbon" id="celebration-stamp">🇯🇵 蓋章成功！</div>
+      <h2 id="celebration-title">安全抵達東京車站！</h2>
+      <p id="celebration-subtitle" class="modal-desc">新幹線 N700S 子彈列車完成旅程，收集 1 枚旅行印章！</p>
+
+      <div class="celebration-stats">
+        <div class="stat-box">
+          <span class="stat-label">完成關卡</span>
+          <strong id="stat-level">第 1 關</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">轉動次數</span>
+          <strong id="stat-moves">6 次</strong>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">國家印章</span>
+          <strong id="stat-stamps">1 枚</strong>
+        </div>
+      </div>
+
+      <div class="auto-next-row">
+        <label class="toggle-label">
+          <input id="chk-auto-next" type="checkbox" checked />
+          <span>自動出發下一關（4 秒後繼續無限之旅）</span>
+        </label>
+        <div class="countdown-track" id="countdown-track">
+          <div class="countdown-fill" id="countdown-fill"></div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-next-level" class="primary-cta modal-nav" type="button">
+          🚂 下一站出發！ <span class="kbd-chip">A / Space</span>
+        </button>
+        <button id="btn-replay-level" class="secondary-cta modal-nav" type="button">
+          🔄 再玩這張地圖
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- World Passport, Country Picker, Difficulty & Music Drawer -->
+  <div id="passport-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="passport-title">
+    <div class="modal-card passport-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="passport-title">🛂 世界鐵道護照與設定</h2>
+          <p class="modal-desc">全部國家和火車已解鎖！自由選擇想去的城市、難度與古典樂曲。</p>
+        </div>
+        <button id="btn-close-passport" class="close-btn modal-nav" type="button" title="關閉 (B / Esc)">✕</button>
+      </div>
+
+      <section class="passport-section">
+        <div class="section-head">
+          <h3>🌍 選擇國家火車與場景</h3>
+          <label class="toggle-label compact">
+            <input id="chk-lock-theme" type="checkbox" />
+            <span>固定留在目前國家（不自動輪換）</span>
+          </label>
+        </div>
+        <div id="country-grid" class="country-grid"></div>
+      </section>
+
+      <section class="passport-section">
+        <h3>🎚️ 難度與遊玩模式</h3>
+        <div id="difficulty-grid" class="difficulty-grid"></div>
+      </section>
+
+      <section class="passport-section">
+        <h3>🎼 古典背景音樂選單</h3>
+        <div id="music-grid" class="music-grid"></div>
+      </section>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

@@ -47,3 +47,11 @@
   > 我想整一隻遊戲好似 trainlax 咁, 主要係透過旋轉一格格嘅路軌, 令到火車可以去到車站, 但係我想隨機生成無限關卡, 可以俾小朋友一直玩, 同埋可以有唔同國家嘅火車, 唔同城市唔同場景, 背景音樂係古典音樂, 目標喺xbox 嘅edge 可以用手制玩, 又或者喺電腦用keyboard and mouse 玩都得
   >
   > 每一個commit , 都將對應嘅prompt 都記低, 亦都要生成計劃書嘅markdown 先開工
+
+### Commit 5 — 跨平台輸入系統、主遊戲介面與整合測試
+- **階段說明**：實作 Xbox Microsoft Edge 手掣 Gamepad API 60fps 輪詢、搖桿死區與按鈕邊緣觸發、鍵盤與滑鼠/觸控統一輸入管理 (`src/input/inputManager.js`)；完成 10-foot 電視無捲軸響應式主介面 (`index.html`、`styles/main.css`、`src/main.js`)、世界鐵道護照彈窗與自動出發下一關功能；新增手掣輸入單元測試並撰寫 `README.md`。
+- **交付檔案**：`src/input/inputManager.js`、`index.html`、`styles/main.css`、`src/main.js`、`README.md`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 我想整一隻遊戲好似 trainlax 咁, 主要係透過旋轉一格格嘅路軌, 令到火車可以去到車站, 但係我想隨機生成無限關卡, 可以俾小朋友一直玩, 同埋可以有唔同國家嘅火車, 唔同城市唔同場景, 背景音樂係古典音樂, 目標喺xbox 嘅edge 可以用手制玩, 又或者喺電腦用keyboard and mouse 玩都得
+  >
+  > 每一個commit , 都將對應嘅prompt 都記低, 亦都要生成計劃書嘅markdown 先開工
