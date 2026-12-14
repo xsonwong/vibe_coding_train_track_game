@@ -250,3 +250,29 @@ vibe_coding_train_track_game/
 2. **Commit 13 (`feat(core)`)**：實作電車無煙旗標、最多 5 車核心常數與生成器、嚴格禁止車站背對鏡頭（`!== NORTH`）規則與單元測試。
 3. **Commit 14 (`feat(render-3d)`)**：重塑醒目 3D 出發圓拱車庫與高聳終點鐘樓總站、5 號線專屬 3D 列車塗裝與電車無煙渲染。
 4. **Commit 15 (`feat(ui-menu)`)**：大幅精簡主畫面 HUD、將所有設定整併至統一 `☰ 選單` 並支援 1–5 車設定，完成測試與 3D 瀏覽器實機驗收。
+
+---
+
+# V3.1 古典背景音樂曲庫擴充計劃書（新增 10 首，共 15 首名曲）
+
+## 擴充目標
+
+在現有 5 首多聲部古典名曲基礎上，新增 **10 首**風格橫跨巴洛克、古典、浪漫與印象派的經典曲目，將內建 Web Audio 合成古典曲庫由 5 首擴充至 **15 首**，全程離線零外部音檔、支援無縫循環播放並於 `☰ 選單` 以整齊 3 欄 × 5 列呈現：
+
+### 新增 10 首古典名曲清單
+6. **帕海貝爾 Pachelbel** — D大調卡農 Canon in D（D 大調，經典低音頑固和聲與雙變奏）
+7. **貝多芬 Beethoven** — 給愛麗絲 Für Elise（A 小調 3/8 拍，完整主副段）
+8. **德布西 Debussy** — 月光曲 Clair de Lune（降 D 大調 9/8 拍，柔美印象派和聲）
+9. **莫札特 Mozart** — G大調弦樂小夜曲 Eine kleine Nachtmusik（G 大調，輕快活潑）
+10. **韋瓦第 Vivaldi** — 四季《春》Spring（E 大調，明快巴洛克合奏主題）
+11. **蕭邦 Chopin** — 降E大調夜曲 Nocturne Op. 9 No. 2（降 E 大調 12/8 拍，抒情鋼琴夜曲）
+12. **約翰・史特勞斯二世 J. Strauss II** — 藍色多瑙河 The Blue Danube（D 大調 3/4 圓舞曲）
+13. **巴哈 Bach** — G弦之歌 Air on the G String（D 大調，沉靜優雅低音行進）
+14. **布拉姆斯 Brahms** — 搖籃曲 Lullaby Op. 49 No. 4（F 大調 3/4 拍，溫馨舒緩）
+15. **德弗札克 Dvořák** — 新世界交響曲《念故鄉》Largo（F 大調，悠揚懷鄉鐵道意境）
+
+## 驗證與 Commit 規劃
+
+1. **Commit 17 (`docs`)**：更新 `PLAN.md` 與 `PROMPTS.md`（先計劃再開工）。
+2. **Commit 18 (`feat(audio)`)**：於 `src/audio/classicalScores.js` 新增 10 首多聲部樂譜，微調 `index.html`、`styles/main.css` 與 `README.md` 曲目顯示，擴充 `tests/core.test.js` 逐曲驗證全部 15 首的音高、拍號區間與 `SoundEngine` 排程無誤，並於瀏覽器實機驗證選單顯示與選曲切換。
+
