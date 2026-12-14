@@ -146,4 +146,11 @@
 - **對應 Prompt**：
   > 加多十首古典音樂
 
+### Commit 18 — 新增 10 首多聲部古典名曲（總曲庫擴充至 15 首）與完整驗證
+- **階段說明**：於 `src/audio/classicalScores.js` 實作 10 首多聲部古典名曲（卡農、給愛麗絲、月光曲、G大調弦樂小夜曲、四季《春》、蕭邦降E大調夜曲、藍色多瑙河、G弦之歌、布拉姆斯搖籃曲、新世界交響曲《念故鄉》），將古典曲庫由 5 首擴充至 15 首；更新 `index.html` 選單標題顯示（15 首）與 `README.md`；擴充 `tests/core.test.js` 逐曲驗證全部 15 首的音高、拍號區間與 `SoundEngine` 排程，單元測試 10/10 通過並完成瀏覽器 3×5 曲目選單與切歌實測零錯誤。
+- **交付檔案**：`src/audio/classicalScores.js`、`index.html`、`README.md`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 加多十首古典音樂
+
+
 

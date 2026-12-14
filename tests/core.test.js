@@ -21,6 +21,7 @@ import {
   extractGamepadNavDirection,
 } from '../src/input/inputManager.js';
 import { SoundEngine } from '../src/audio/soundEngine.js';
+import { CLASSICAL_SCORES, noteToFreq } from '../src/audio/classicalScores.js';
 
 test('electric train themes never emit smoke while steam and diesel themes emit smoke', () => {
   for (const electricId of ['japan', 'switzerland', 'france', 'hk']) {
@@ -333,8 +334,13 @@ test('SoundEngine schedules classical music and triggers all train SFX without e
   try {
     const sound = new SoundEngine();
     sound.unlockAndStartMusic();
-    sound.ctx.currentTime = 0.5;
-    sound._scheduleMusicLookahead();
+    for (let i = 0; i < CLASSICAL_SCORES.length; i += 1) {
+      const score = sound.setTrack(i);
+      assert.equal(score.id, CLASSICAL_SCORES[i].id);
+      const secPerBeat = 60 / score.bpm;
+      sound.ctx.currentTime += score.totalBeats * secPerBeat + 0.5;
+      sound._scheduleMusicLookahead();
+    }
     sound.playRotateClick(3);
     sound.playHintChime();
     sound.playRouteConnected();
@@ -348,5 +354,30 @@ test('SoundEngine schedules classical music and triggers all train SFX without e
     assert.equal(sound.isPlayingMusic, false);
   } finally {
     globalThis.window = prevWindow;
+  }
+});
+
+test('CLASSICAL_SCORES contains 15 valid polyphonic classical masterpieces', () => {
+  assert.equal(CLASSICAL_SCORES.length, 15, 'Should contain 15 classical tracks (5 original + 10 added)');
+  const ids = new Set();
+
+  for (const score of CLASSICAL_SCORES) {
+    assert.ok(score.id && !ids.has(score.id), `Duplicate or empty score id: ${score.id}`);
+    ids.add(score.id);
+    assert.ok(score.title.length > 0 && score.composer.length > 0, `Missing metadata for ${score.id}`);
+    assert.ok(score.bpm >= 45 && score.bpm <= 180, `Invalid BPM for ${score.id}: ${score.bpm}`);
+    assert.ok(score.totalBeats >= 16, `Invalid totalBeats for ${score.id}: ${score.totalBeats}`);
+    assert.ok(score.melody.length >= 16, `Melody too short for ${score.id}`);
+    assert.ok(score.bass.length >= 10, `Bass accompaniment too short for ${score.id}`);
+
+    for (const voiceName of ['melody', 'bass']) {
+      for (const [note, beat, dur, vel] of score[voiceName]) {
+        const freq = noteToFreq(note);
+        assert.ok(Number.isFinite(freq) && freq > 40 && freq < 4000, `Invalid note ${note} in ${score.id}.${voiceName}`);
+        assert.ok(beat >= 0 && beat < score.totalBeats, `Beat out of range (${beat}/${score.totalBeats}) in ${score.id}.${voiceName}`);
+        assert.ok(dur > 0 && dur <= score.totalBeats, `Invalid duration (${dur}) in ${score.id}.${voiceName}`);
+        assert.ok(vel > 0 && vel <= 1, `Invalid velocity (${vel}) in ${score.id}.${voiceName}`);
+      }
+    }
   }
 });
