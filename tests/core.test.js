@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DIR, TILE_TYPE } from '../src/core/constants.js';
+import { DIR, TILE_TYPE, TRAIN_LINE_COLORS } from '../src/core/constants.js';
 import {
   createTile,
   findExitPort,
@@ -378,6 +378,60 @@ test('CLASSICAL_SCORES contains 15 valid polyphonic classical masterpieces', () 
         assert.ok(dur > 0 && dur <= score.totalBeats, `Invalid duration (${dur}) in ${score.id}.${voiceName}`);
         assert.ok(vel > 0 && vel <= 1, `Invalid velocity (${vel}) in ${score.id}.${voiceName}`);
       }
+    }
+  }
+});
+
+test('route glow colors match station colors and evaluateBoard tracks solvedPairOwnerMap per train', () => {
+  const hexToHue = (hex) => {
+    const r = parseInt(hex.slice(1, 3), 16) / 255;
+    const g = parseInt(hex.slice(3, 5), 16) / 255;
+    const b = parseInt(hex.slice(5, 7), 16) / 255;
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const d = max - min;
+    if (d === 0) return 0;
+    let h = 0;
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    return (h * 60 + 360) % 360;
+  };
+  const hueDist = (a, b) => {
+    const d = Math.abs(a - b) % 360;
+    return Math.min(d, 360 - d);
+  };
+
+  for (const line of TRAIN_LINE_COLORS) {
+    assert.ok(line.hex && line.glowHex && line.solvedGlowHex, `Missing color fields on ${line.name}`);
+    const baseHue = hexToHue(line.hex);
+    const glowHue = hexToHue(line.glowHex);
+    const solvedHue = hexToHue(line.solvedGlowHex);
+    assert.ok(
+      hueDist(baseHue, glowHue) <= 22,
+      `${line.name} glowHex (${line.glowHex}) drifted from station hex (${line.hex})`
+    );
+    assert.ok(
+      hueDist(baseHue, solvedHue) <= 22,
+      `${line.name} solvedGlowHex (${line.solvedGlowHex}) drifted from station hex (${line.hex})`
+    );
+  }
+
+  // Verify solvedPairOwnerMap tracks every solved segment's owning train index on a 3-train board
+  const board = generateLevel({ levelNumber: 5, gridSize: 10, trainCount: 3 });
+  for (let y = 0; y < board.rows; y += 1) {
+    for (let x = 0; x < board.cols; x += 1) {
+      const t = board.grid[y][x];
+      if (t && t.solutionRotation !== undefined) t.rotation = t.solutionRotation;
+    }
+  }
+  const ev = evaluateBoard(board);
+  assert.equal(ev.isSolved, true);
+  assert.ok(ev.solvedPairOwnerMap instanceof Map && ev.solvedPairOwnerMap.size > 0);
+  for (const tr of ev.trains) {
+    for (const pk of tr.routePairs) {
+      const owners = ev.solvedPairOwnerMap.get(pk);
+      assert.ok(owners && owners.has(tr.trainIndex), `solvedPairOwnerMap missing owner ${tr.trainIndex} for ${pk}`);
     }
   }
 });

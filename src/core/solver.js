@@ -332,6 +332,7 @@ export function evaluateBoard(board) {
   const solvedPairs = new Set();
   const visitedWaypoints = new Set();
   const pairOwnerMap = new Map(); // pairKey -> Set<trainIndex>
+  const solvedPairOwnerMap = new Map(); // pairKey -> Set<trainIndex>
 
   for (const tIdx of trainIndices) {
     const startTile = startsByTrain.get(tIdx);
@@ -367,7 +368,11 @@ export function evaluateBoard(board) {
       if (!pairOwnerMap.has(pk)) pairOwnerMap.set(pk, new Set());
       pairOwnerMap.get(pk).add(tIdx);
     }
-    for (const spk of res.routePairs) solvedPairs.add(spk);
+    for (const spk of res.routePairs) {
+      solvedPairs.add(spk);
+      if (!solvedPairOwnerMap.has(spk)) solvedPairOwnerMap.set(spk, new Set());
+      solvedPairOwnerMap.get(spk).add(tIdx);
+    }
     for (const wp of res.visitedWaypoints) visitedWaypoints.add(wp);
   }
 
@@ -387,6 +392,7 @@ export function evaluateBoard(board) {
     energizedPairs,
     solvedPairs,
     pairOwnerMap,
+    solvedPairOwnerMap,
     visitedWaypoints,
     totalWaypoints,
     missingWaypoints,

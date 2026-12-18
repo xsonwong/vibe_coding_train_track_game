@@ -158,6 +158,13 @@
 - **對應 Prompt**：
   > 路線嘅顏色最好跟車站一樣色，另外，終點用屋icon 就好誤導，起點用屋，終點用旗先啱
 
+### Commit 20 — 路線全程跟隨車站同色，並改為起點用屋 🏠、終點用旗 🏁（連 3D 飄揚終點旗）
+- **階段說明**：修正 `src/core/constants.js` 5 條幹線的 `glowHex` 與新增 `solvedGlowHex` 使其與車站主色嚴格一致（1 號紅線路線改為紅色而非黃色）；於 `src/core/solver.js` 新增 `solvedPairOwnerMap` 追蹤每段已貫通路段所屬車站編號；於 `src/render/board3D.js` 加寬路軌光帶至 `0.18`，讓連通中（半透明同色）、已貫通（高飽和實心同色）、道岔指示燈與終點光環皆保持各自車站顏色，同時將起點改為溫馨斜頂起點屋＋白底彩框「屋 🏠 出發」標牌，終點改為高聳終點塔＋金桿飄揚 3D 格仔終點旗＋彩底金框「旗 🏁 終點」標牌；更新 `styles/main.css` 讓貫通後的右上角列車膠囊保留各線本色，並更新 `README.md` 與 `tests/core.test.js`（11/11 通過及 3D 瀏覽器單車與三車實機截圖驗證零錯誤）。
+- **交付檔案**：`src/core/constants.js`、`src/core/solver.js`、`src/render/board3D.js`、`styles/main.css`、`README.md`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 路線嘅顏色最好跟車站一樣色，另外，終點用屋icon 就好誤導，起點用屋，終點用旗先啱
+
+
 
 
 

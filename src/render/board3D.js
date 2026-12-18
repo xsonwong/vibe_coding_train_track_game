@@ -64,8 +64,8 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
 
 /**
  * Create ultra-distinct, razor-sharp CanvasTextures for Departure vs Destination stations:
- *  - START (出發): Crisp bright WHITE card + bold colored border + Play Arrow ▶ + "出發"
- *  - END   (終點): Rich SOLID LINE COLOR banner + shining GOLD frame + Vector House Icon + "終點"
+ *  - START (出發): Crisp bright WHITE card + bold colored border + Vector House Icon 🏠 + "出發"
+ *  - END   (終點): Rich SOLID LINE COLOR banner + shining GOLD frame + Vector Checkered Flag Icon 🏁 + "終點"
  */
 function createStationSignTexture(code, isEnd, accentHex) {
   const c = document.createElement('canvas');
@@ -91,37 +91,64 @@ function createStationSignTexture(code, isEnd, accentHex) {
     // Bright white number circle
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(58, 60, 32, 0, Math.PI * 2);
+    ctx.arc(56, 60, 31, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = accentHex;
     ctx.font = '800 42px "Space Grotesk", "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(code, 58, 62);
+    ctx.fillText(code, 56, 62);
 
-    // Crisp vector House / Home icon in shining gold
+    // Crisp vector Checkered Finish Flag 🏁 on shining gold flagpole
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(106, 34);
+    ctx.lineTo(106, 88);
+    ctx.stroke();
+
+    // Gold flagpole finial ball
     ctx.fillStyle = '#fde047';
     ctx.beginPath();
-    ctx.moveTo(126, 34);
-    ctx.lineTo(152, 56);
-    ctx.lineTo(146, 56);
-    ctx.lineTo(146, 84);
-    ctx.lineTo(106, 84);
-    ctx.lineTo(106, 56);
-    ctx.lineTo(100, 56);
-    ctx.closePath();
+    ctx.arc(106, 31, 5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = accentHex;
-    ctx.fillRect(120, 64, 12, 20);
+
+    // Waving 3x2 checkered flag cloth (pure white + deep charcoal for max contrast on all 5 colors)
+    const fx = 110;
+    const fy = 35;
+    const cw = 14;
+    const ch = 15;
+    const waveY = [0, -3, 1];
+    for (let col = 0; col < 3; col += 1) {
+      for (let row = 0; row < 2; row += 1) {
+        ctx.fillStyle = (col + row) % 2 === 0 ? '#ffffff' : '#0f172a';
+        ctx.fillRect(fx + col * cw, fy + row * ch + waveY[col], cw + 0.5, ch + 0.5);
+      }
+    }
+    // Crisp gold trim along top & bottom edges of the waving flag
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(fx, fy + waveY[0]);
+    ctx.lineTo(fx + cw, fy + waveY[1]);
+    ctx.lineTo(fx + cw * 2, fy + waveY[2]);
+    ctx.lineTo(fx + cw * 3, fy + waveY[2]);
+    ctx.lineTo(fx + cw * 3, fy + ch * 2 + waveY[2]);
+    ctx.lineTo(fx + cw * 2, fy + ch * 2 + waveY[2]);
+    ctx.lineTo(fx + cw, fy + ch * 2 + waveY[1]);
+    ctx.lineTo(fx, fy + ch * 2 + waveY[0]);
+    ctx.closePath();
+    ctx.stroke();
 
     // Bold white label
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 48px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('終點', 164, 63);
+    ctx.fillText('終點', 166, 63);
   } else {
-    // High-contrast crisp WHITE plaque with bold colored rim for Departure
+    // High-contrast crisp WHITE plaque with bold colored rim for Departure (Start House)
     drawRoundedRect(ctx, 6, 6, 308, 108, 22);
     ctx.fillStyle = '#f8fafc';
     ctx.fill();
@@ -132,29 +159,74 @@ function createStationSignTexture(code, isEnd, accentHex) {
     // Solid colored number circle
     ctx.fillStyle = accentHex;
     ctx.beginPath();
-    ctx.arc(58, 60, 32, 0, Math.PI * 2);
+    ctx.arc(56, 60, 31, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 42px "Space Grotesk", "Noto Sans TC", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(code, 58, 62);
+    ctx.fillText(code, 56, 62);
 
-    // Crisp vector Play / Departure arrow ▶
+    // Crisp vector House icon 🏠 in the station's line color
     ctx.fillStyle = accentHex;
+    // Chimney
+    ctx.fillRect(137, 34, 8, 17);
+    // Pitched roof + body
     ctx.beginPath();
-    ctx.moveTo(108, 38);
-    ctx.lineTo(146, 60);
-    ctx.lineTo(108, 82);
+    ctx.moveTo(126, 29);
+    ctx.lineTo(154, 54);
+    ctx.lineTo(147, 54);
+    ctx.lineTo(147, 85);
+    ctx.lineTo(105, 85);
+    ctx.lineTo(105, 54);
+    ctx.lineTo(98, 54);
     ctx.closePath();
     ctx.fill();
+    // Bright white doorway cutout
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(120, 64, 12, 21);
 
     // Deep slate text
     ctx.fillStyle = '#0f172a';
     ctx.font = '800 48px "Noto Sans TC", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('出發', 160, 63);
+    ctx.fillText('出發', 164, 63);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Create a high-contrast checkered 3D finish flag texture bordered by the station's line color & gold.
+ */
+function create3DFlagTexture(accentHex) {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 80;
+  const ctx = c.getContext('2d');
+
+  // Outer station color border
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(0, 0, 128, 80);
+
+  // Inner gold hairline
+  ctx.fillStyle = '#fde047';
+  ctx.fillRect(6, 6, 116, 68);
+
+  // 4x3 crisp checkered pattern
+  const pad = 10;
+  const cols = 4;
+  const rows = 3;
+  const cw = (128 - pad * 2) / cols;
+  const ch = (80 - pad * 2) / rows;
+  for (let x = 0; x < cols; x += 1) {
+    for (let y = 0; y < rows; y += 1) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? '#ffffff' : '#0f172a';
+      ctx.fillRect(pad + x * cw, pad + y * ch, cw + 0.5, ch + 0.5);
+    }
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -164,7 +236,7 @@ function createStationSignTexture(code, isEnd, accentHex) {
 
 /**
  * High-performance 3D board & diorama builder using shared geometries & material caches
- * supporting 20x20 boards, 5 distinct train lines, and iconic Start vs End 3D station architecture.
+ * supporting 20x20 boards, 5 distinct station-matched train lines, House START stations, and Flag END towers.
  */
 export class Board3DRenderer {
   constructor(boardGroup) {
@@ -180,7 +252,10 @@ export class Board3DRenderer {
     this.materials = {};
     this.lineAccentMats = [];
     this.lineGlowMats = [];
+    this.lineSolvedMats = [];
     this.lineBeaconMats = [];
+    this.lineBeaconSolvedMats = [];
+    this.lineFlagMats = [];
   }
 
   _initSharedGeometries() {
@@ -193,41 +268,46 @@ export class Board3DRenderer {
       straightBallast: new THREE.BoxGeometry(0.36, 0.035, 1.0),
       straightSleeper: new THREE.BoxGeometry(0.32, 0.028, 0.06),
       straightRail: new THREE.BoxGeometry(0.042, 0.048, 1.0),
-      straightGlow: new THREE.BoxGeometry(0.12, 0.018, 0.96),
+      straightGlow: new THREE.BoxGeometry(0.18, 0.022, 0.96),
       // Stub track (center to North edge) for stations
       stubBallast: new THREE.BoxGeometry(0.36, 0.035, 0.52),
       stubRail: new THREE.BoxGeometry(0.042, 0.048, 0.52),
-      stubGlow: new THREE.BoxGeometry(0.12, 0.018, 0.5),
+      stubGlow: new THREE.BoxGeometry(0.18, 0.022, 0.5),
       // 90-degree N-E curved track (corner at +0.5, -0.5; angles PI/2 -> PI)
       curveBallast: createArcBarGeometry(0.5, -0.5, 0.5, 0.36, 0.035, Math.PI / 2, Math.PI, 12),
       curveRailIn: createArcBarGeometry(0.5, -0.5, 0.36, 0.042, 0.048, Math.PI / 2, Math.PI, 12),
       curveRailOut: createArcBarGeometry(0.5, -0.5, 0.64, 0.042, 0.048, Math.PI / 2, Math.PI, 12),
-      curveGlow: createArcBarGeometry(0.5, -0.5, 0.5, 0.12, 0.018, Math.PI / 2, Math.PI, 12),
+      curveGlow: createArcBarGeometry(0.5, -0.5, 0.5, 0.18, 0.022, Math.PI / 2, Math.PI, 12),
       // Bridges
       bridgeDeck: new THREE.BoxGeometry(0.52, 0.08, 1.0),
       bridgeParapet: new THREE.BoxGeometry(0.06, 0.14, 1.0),
       // Switch stand
       switchBox: new THREE.BoxGeometry(0.1, 0.08, 0.1),
       switchPost: new THREE.CylinderGeometry(0.016, 0.016, 0.18, 6),
-      switchLamp: new THREE.SphereGeometry(0.038, 8, 8),
+      switchLamp: new THREE.SphereGeometry(0.04, 8, 8),
       // Waypoint marker
       wpBase: new THREE.CylinderGeometry(0.13, 0.16, 0.08, 8),
       wpGem: new THREE.OctahedronGeometry(0.1, 0),
-      // DISTINCT START DEPOT (Arched Train Shed + Signal Gantry)
+      // DISTINCT START HOUSE DEPOT (Pitched-Roof Train House + Chimney + Warm Windows + Signal Gantry)
       startPad: new THREE.BoxGeometry(0.94, 0.08, 0.94),
-      startArch: new THREE.CylinderGeometry(0.28, 0.28, 0.52, 12, 1, false, -Math.PI / 2, Math.PI),
-      startWall: new THREE.BoxGeometry(0.56, 0.18, 0.52),
-      startPortal: new THREE.BoxGeometry(0.36, 0.24, 0.06),
+      startWall: new THREE.BoxGeometry(0.56, 0.24, 0.54),
+      startWindows: new THREE.BoxGeometry(0.58, 0.09, 0.3),
+      startRoofSlope: new THREE.BoxGeometry(0.39, 0.045, 0.6),
+      startRidge: new THREE.BoxGeometry(0.07, 0.05, 0.6),
+      startChimney: new THREE.BoxGeometry(0.09, 0.18, 0.09),
+      startPortal: new THREE.BoxGeometry(0.36, 0.23, 0.06),
       gantryPost: new THREE.BoxGeometry(0.045, 0.42, 0.045),
       gantryBeam: new THREE.BoxGeometry(0.54, 0.055, 0.06),
-      // DISTINCT END GRAND HOME TERMINAL (Elevated Plaza + Gabled Hall + Tall Clock Spire + Double Halo + Crown Star)
+      // DISTINCT END FLAG TERMINAL (Elevated Plaza + Grand Hall + Tower + Tall Golden Flagpole + 3D Waving Flag)
       endPlaza: new THREE.BoxGeometry(0.96, 0.1, 0.96),
       endHall: new THREE.BoxGeometry(0.58, 0.34, 0.44),
       endRoof: new THREE.ConeGeometry(0.46, 0.26, 4),
-      endTowerShaft: new THREE.BoxGeometry(0.24, 0.72, 0.24),
-      endTowerSpire: new THREE.ConeGeometry(0.2, 0.36, 4),
-      endClockBand: new THREE.BoxGeometry(0.26, 0.15, 0.26),
-      endCrownStar: new THREE.OctahedronGeometry(0.11, 0),
+      endTowerShaft: new THREE.BoxGeometry(0.24, 0.56, 0.24),
+      endTowerSpire: new THREE.ConeGeometry(0.2, 0.28, 4),
+      endClockBand: new THREE.BoxGeometry(0.26, 0.14, 0.26),
+      endFlagPole: new THREE.CylinderGeometry(0.022, 0.026, 0.62, 8),
+      endFlagFinial: new THREE.SphereGeometry(0.045, 8, 8),
+      endFlagCloth: new THREE.PlaneGeometry(0.44, 0.28),
       beaconInner: new THREE.RingGeometry(0.35, 0.43, 24),
       beaconOuter: new THREE.RingGeometry(0.45, 0.52, 24),
       signBoard: new THREE.PlaneGeometry(0.86, 0.32),
@@ -251,15 +331,31 @@ export class Board3DRenderer {
     Object.values(this.materials).forEach((m) => m?.dispose?.());
     this.lineAccentMats.forEach((m) => m?.dispose?.());
     this.lineGlowMats.forEach((m) => m?.dispose?.());
+    this.lineSolvedMats.forEach((m) => m?.dispose?.());
     this.lineBeaconMats.forEach((m) => m?.dispose?.());
+    this.lineBeaconSolvedMats.forEach((m) => m?.dispose?.());
+    this.lineFlagMats.forEach((m) => {
+      m?.map?.dispose?.();
+      m?.dispose?.();
+    });
 
     const p = theme.palette;
 
     this.lineAccentMats = TRAIN_LINE_COLORS.map(
       (c) => new THREE.MeshStandardMaterial({ color: c.hex, roughness: 0.42, metalness: 0.12 })
     );
+    // Energized (partial route connected to Start): exact station color at soft translucent glow
     this.lineGlowMats = TRAIN_LINE_COLORS.map(
-      (c) => new THREE.MeshBasicMaterial({ color: c.glowHex })
+      (c) =>
+        new THREE.MeshBasicMaterial({
+          color: c.glowHex,
+          transparent: true,
+          opacity: 0.72,
+        })
+    );
+    // Solved (full Start -> End route): full vibrant opaque station color
+    this.lineSolvedMats = TRAIN_LINE_COLORS.map(
+      (c) => new THREE.MeshBasicMaterial({ color: c.solvedGlowHex })
     );
     this.lineBeaconMats = TRAIN_LINE_COLORS.map(
       (c) =>
@@ -267,7 +363,23 @@ export class Board3DRenderer {
           color: c.hex,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.88,
+          opacity: 0.72,
+        })
+    );
+    this.lineBeaconSolvedMats = TRAIN_LINE_COLORS.map(
+      (c) =>
+        new THREE.MeshBasicMaterial({
+          color: c.solvedGlowHex,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.96,
+        })
+    );
+    this.lineFlagMats = TRAIN_LINE_COLORS.map(
+      (c) =>
+        new THREE.MeshBasicMaterial({
+          map: create3DFlagTexture(c.hex),
+          side: THREE.DoubleSide,
         })
     );
 
@@ -414,7 +526,7 @@ export class Board3DRenderer {
           glowBranches: [],
           switchLamp: null,
           beaconRings: [],
-          crownStar: null,
+          flagPivot: null,
           waypointGem: null,
         };
 
@@ -626,15 +738,15 @@ export class Board3DRenderer {
 
     const glow = new THREE.Mesh(
       this.geo.stubGlow,
-      this.lineGlowMats[tIdx % this.lineGlowMats.length]
+      this.lineSolvedMats[tIdx % this.lineSolvedMats.length]
     );
-    glow.position.set(0, 0.172, -0.25);
+    glow.position.set(0, 0.174, -0.25);
     stubGroup.add(glow);
     tileGroup.add(stubGroup);
   }
 
   /**
-   * START station: Industrial Arched Train Depot + Signal Gantry + Crisp WHITE "▶ N 出發" Plaque.
+   * START station: Cozy Pitched-Roof Train House (🏠 出發) + Departure Signal Gantry + Crisp WHITE House Plaque.
    * Portal cleanly faces EAST, WEST, or SOUTH (never facing away from camera).
    */
   _addStartDepot3D(tileGroup, tile, entry) {
@@ -643,7 +755,7 @@ export class Board3DRenderer {
     const lineCfg = TRAIN_LINE_COLORS[tIdx];
     const lineMat = this.lineAccentMats[tIdx];
 
-    // Charcoal industrial depot pad
+    // Charcoal station pad
     const pad = new THREE.Mesh(this.geo.startPad, this.materials.depotDark);
     pad.position.y = 0.08;
     pad.receiveShadow = true;
@@ -651,29 +763,50 @@ export class Board3DRenderer {
 
     this._addTrackStub(tileGroup, dir, tIdx);
 
-    // Depot structure oriented along `dir` (local -Z points toward `exitDir`)
+    // Train House oriented along `dir` (local -Z points toward `exitDir`)
     const shedGroup = new THREE.Group();
     shedGroup.rotation.y = -dir * (Math.PI / 2);
 
-    // Arched metal train shed sitting on the back half (z = +0.12), opening toward -Z (exitDir)
-    const lowerWall = new THREE.Mesh(this.geo.startWall, this.materials.depotMetal);
-    lowerWall.position.set(0, 0.2, 0.12);
+    // Warm station house body + cozy glowing side windows
+    const lowerWall = new THREE.Mesh(this.geo.startWall, this.materials.stationWall);
+    lowerWall.position.set(0, 0.24, 0.12);
     lowerWall.castShadow = true;
     lowerWall.receiveShadow = true;
     shedGroup.add(lowerWall);
 
-    const arch = new THREE.Mesh(this.geo.startArch, lineMat);
-    arch.rotation.set(-Math.PI / 2, 0, 0);
-    arch.position.set(0, 0.29, 0.12);
-    arch.castShadow = true;
-    shedGroup.add(arch);
+    const sideWin = new THREE.Mesh(this.geo.startWindows, this.materials.stationWin);
+    sideWin.position.set(0, 0.26, 0.16);
+    shedGroup.add(sideWin);
 
-    // Dark tunnel opening facing exitDir (-Z)
+    // Pitched house roof in the station's line color + ridge beam + chimney
+    const roofL = new THREE.Mesh(this.geo.startRoofSlope, lineMat);
+    roofL.position.set(-0.15, 0.43, 0.12);
+    roofL.rotation.z = 0.58;
+    roofL.castShadow = true;
+    shedGroup.add(roofL);
+
+    const roofR = new THREE.Mesh(this.geo.startRoofSlope, lineMat);
+    roofR.position.set(0.15, 0.43, 0.12);
+    roofR.rotation.z = -0.58;
+    roofR.castShadow = true;
+    shedGroup.add(roofR);
+
+    const ridge = new THREE.Mesh(this.geo.startRidge, lineMat);
+    ridge.position.set(0, 0.53, 0.12);
+    ridge.castShadow = true;
+    shedGroup.add(ridge);
+
+    const chimney = new THREE.Mesh(this.geo.startChimney, this.materials.depotDark);
+    chimney.position.set(0.14, 0.55, 0.24);
+    chimney.castShadow = true;
+    shedGroup.add(chimney);
+
+    // Dark train house doorway opening facing exitDir (-Z)
     const portal = new THREE.Mesh(this.geo.startPortal, this.materials.portalDark);
-    portal.position.set(0, 0.24, -0.14);
+    portal.position.set(0, 0.24, -0.15);
     shedGroup.add(portal);
 
-    // Trackside overhead departure signal gantry right in front of the shed
+    // Trackside overhead departure signal gantry right in front of the train house
     const postL = new THREE.Mesh(this.geo.gantryPost, this.materials.depotMetal);
     postL.position.set(-0.26, 0.31, -0.34);
     const postR = new THREE.Mesh(this.geo.gantryPost, this.materials.depotMetal);
@@ -684,19 +817,20 @@ export class Board3DRenderer {
 
     tileGroup.add(shedGroup);
 
-    // Crisp WHITE signboard "▶ N 出發" facing camera cleanly
+    // Crisp WHITE signboard "🏠 N 出發" facing camera cleanly
     const signMat = this._getSignMaterial(lineCfg.code, false, lineCfg.hex);
     const sign = new THREE.Mesh(this.geo.signBoard, signMat);
     const signScale = this.currentBoard && this.currentBoard.cols >= 14 ? 1.48 : 1.12;
     sign.scale.setScalar(signScale);
-    sign.position.set(0, 0.78 + (signScale - 1) * 0.22, 0);
+    sign.position.set(0, 0.86 + (signScale - 1) * 0.22, 0);
     tileGroup.add(sign);
     this.stationSigns.push(sign);
   }
 
   /**
-   * END station: Tall Grand Home Clock-Tower Terminal + Double Pulsing Beacon Rings + Spinning Crown Star
-   * + Vivid SOLID-COLOR GOLD-FRAMED "🏠 N 終點" Plaque — unmistakable from START even on 20x20 5-train maps!
+   * END station: Tall Grand Flag Terminal + Double Pulsing Station-Colored Beacon Rings
+   * + Tall Golden Flagpole with Animated Fluttering 3D Checkered Goal Flag
+   * + Vivid SOLID-COLOR GOLD-FRAMED "🏁 N 終點" Plaque!
    */
   _addEndTerminal3D(tileGroup, tile, entry) {
     const dir = tile.entryDir;
@@ -713,7 +847,7 @@ export class Board3DRenderer {
 
     this._addTrackStub(tileGroup, dir, tIdx);
 
-    // Double concentric pulsing ground beacon rings
+    // Double concentric pulsing ground beacon rings in this station's own color
     const innerRing = new THREE.Mesh(this.geo.beaconInner, beaconMat);
     innerRing.rotation.x = -Math.PI / 2;
     innerRing.position.y = 0.135;
@@ -727,7 +861,7 @@ export class Board3DRenderer {
     entry.beaconRings.push(innerRing, outerRing);
     this.animatedProps.push({ kind: 'pulse', mesh: outerRing });
 
-    // Grand Terminal Hall + Tall Iconic Clock Tower Spire offset behind the entry portal
+    // Grand Terminal Hall + Clock Tower + Tall Fluttering 3D Finish Flag offset behind entry portal
     const bldg = new THREE.Group();
     bldg.position.set(-DIR_DX[dir] * 0.14, 0.12, -DIR_DY[dir] * 0.14);
 
@@ -748,37 +882,49 @@ export class Board3DRenderer {
     win.position.y = 0.17;
     bldg.add(win);
 
-    // Tall Clock Tower Spire rising prominently above the skyline
+    // Tower Shaft + Clock Band + Spire
     const shaft = new THREE.Mesh(this.geo.endTowerShaft, this.materials.stationWall);
-    shaft.position.set(0, 0.56, 0);
+    shaft.position.set(0, 0.5, 0);
     shaft.castShadow = true;
     bldg.add(shaft);
 
     const clockBand = new THREE.Mesh(this.geo.endClockBand, this.materials.stationWin);
-    clockBand.position.set(0, 0.76, 0);
+    clockBand.position.set(0, 0.64, 0);
     bldg.add(clockBand);
 
     const spire = new THREE.Mesh(this.geo.endTowerSpire, lineMat);
-    spire.position.set(0, 1.08, 0);
+    spire.position.set(0, 0.91, 0);
     spire.rotation.y = Math.PI / 4;
     spire.castShadow = true;
     bldg.add(spire);
 
-    // Spinning golden beacon crystal crowning the spire (turns emerald when solved!)
-    const star = new THREE.Mesh(this.geo.endCrownStar, this.materials.goldStar);
-    star.position.set(0, 1.34, 0);
-    bldg.add(star);
-    entry.crownStar = star;
-    this.animatedProps.push({ kind: 'spin', mesh: star, speed: 2.4 });
+    // Tall Golden Flagpole + Finial + Animated Fluttering 3D Checkered Goal Flag 🏁
+    const pole = new THREE.Mesh(this.geo.endFlagPole, this.materials.goldStar);
+    pole.position.set(0, 1.28, 0);
+    pole.castShadow = true;
+    bldg.add(pole);
+
+    const finial = new THREE.Mesh(this.geo.endFlagFinial, this.materials.goldStar);
+    finial.position.set(0, 1.61, 0);
+    bldg.add(finial);
+
+    const flagPivot = new THREE.Group();
+    flagPivot.position.set(0, 1.43, 0);
+    const flagMesh = new THREE.Mesh(this.geo.endFlagCloth, this.lineFlagMats[tIdx]);
+    flagMesh.position.set(0.23, 0, 0);
+    flagMesh.castShadow = true;
+    flagPivot.add(flagMesh);
+    bldg.add(flagPivot);
+    entry.flagPivot = flagPivot;
 
     tileGroup.add(bldg);
 
-    // Vivid colored gold-framed signboard "🏠 N 終點" positioned high beside the spire
+    // Vivid colored gold-framed signboard "🏁 N 終點" positioned cleanly above the waving flag
     const signMat = this._getSignMaterial(lineCfg.code, true, lineCfg.hex);
     const sign = new THREE.Mesh(this.geo.signBoard, signMat);
     const signScale = this.currentBoard && this.currentBoard.cols >= 14 ? 1.58 : 1.18;
     sign.scale.setScalar(signScale);
-    sign.position.set(0, 1.54 + (signScale - 1) * 0.28, 0);
+    sign.position.set(0, 1.88 + (signScale - 1) * 0.28, 0);
     tileGroup.add(sign);
     this.stationSigns.push(sign);
   }
@@ -1093,7 +1239,7 @@ export class Board3DRenderer {
         const targetY = selected ? 0.055 : 0;
         entry.rotGroup.position.y += (targetY - entry.rotGroup.position.y) * lerpAlpha;
 
-        let anyLit = false;
+        let litLineIdx = -1;
         const rot = tile.rotation;
         for (const br of entry.glowBranches) {
           const pA = (br.basePorts[0] + rot) % 4;
@@ -1101,9 +1247,15 @@ export class Board3DRenderer {
           const pairKey = makePairKey(tile.x, tile.y, pA, pB);
 
           if (evalResult.solvedPairs?.has(pairKey)) {
+            const owners =
+              evalResult.solvedPairOwnerMap?.get(pairKey) || evalResult.pairOwnerMap?.get(pairKey);
+            let chosenIdx = 0;
+            if (owners && owners.size > 0) {
+              chosenIdx = owners.values().next().value % this.lineSolvedMats.length;
+            }
             br.mesh.visible = true;
-            br.mesh.material = this.materials.glowSolved;
-            anyLit = true;
+            br.mesh.material = this.lineSolvedMats[chosenIdx];
+            litLineIdx = chosenIdx;
           } else if (evalResult.energizedPairs?.has(pairKey)) {
             const owners = evalResult.pairOwnerMap?.get(pairKey);
             let chosenIdx = 0;
@@ -1112,16 +1264,15 @@ export class Board3DRenderer {
             }
             br.mesh.visible = true;
             br.mesh.material = this.lineGlowMats[chosenIdx];
-            anyLit = true;
+            if (litLineIdx < 0) litLineIdx = chosenIdx;
           } else {
             br.mesh.visible = false;
           }
         }
 
         if (entry.switchLamp) {
-          entry.switchLamp.material = anyLit
-            ? this.materials.switchLampOn
-            : this.materials.switchLampOff;
+          entry.switchLamp.material =
+            litLineIdx >= 0 ? this.lineSolvedMats[litLineIdx] : this.materials.switchLampOff;
         }
       }
 
@@ -1130,12 +1281,14 @@ export class Board3DRenderer {
         const trainEval = evalResult.trains?.find((t) => t.trainIndex === (tile.trainIndex ?? 0));
         const solved = Boolean(trainEval?.isSolved);
         for (const ring of entry.beaconRings) {
-          ring.material = solved ? this.materials.beaconSolved : this.lineBeaconMats[tIdx];
+          ring.material = solved
+            ? this.lineBeaconSolvedMats[tIdx]
+            : this.lineBeaconMats[tIdx];
         }
-        if (entry.crownStar) {
-          entry.crownStar.material = solved
-            ? this.materials.goldStarSolved
-            : this.materials.goldStar;
+        if (entry.flagPivot) {
+          const waveSpeed = solved ? 6.5 : 2.8;
+          const waveAmp = solved ? 0.34 : 0.16;
+          entry.flagPivot.rotation.y = Math.sin(timeSec * waveSpeed + tIdx * 1.4) * waveAmp;
         }
       }
     }

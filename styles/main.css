@@ -245,10 +245,39 @@ kbd,
   color: #f5d0fe;
 }
 
-.train-status-pill.solved {
-  background: rgba(34, 160, 107, 0.34);
-  border-color: #4ade80;
-  color: #dcfce7;
+.train-status-pill.line-0.solved {
+  background: rgba(220, 59, 53, 0.88);
+  border-color: #fca5a5;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
+}
+
+.train-status-pill.line-1.solved {
+  background: rgba(37, 99, 235, 0.9);
+  border-color: #93c5fd;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.55);
+}
+
+.train-status-pill.line-2.solved {
+  background: rgba(22, 163, 74, 0.9);
+  border-color: #86efac;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.55);
+}
+
+.train-status-pill.line-3.solved {
+  background: rgba(234, 88, 12, 0.9);
+  border-color: #fdba74;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(249, 115, 22, 0.55);
+}
+
+.train-status-pill.line-4.solved {
+  background: rgba(192, 38, 211, 0.9);
+  border-color: #f0abfc;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(217, 70, 239, 0.55);
 }
 
 .wp-chip {
