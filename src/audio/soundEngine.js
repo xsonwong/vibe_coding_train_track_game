@@ -14,13 +14,49 @@ export class SoundEngine {
 
     this.muted = false;
     this.musicEnabled = true;
+    this.autoShuffle = true;
     this.trackIndex = 0;
     this.isPlayingMusic = false;
+    this.onTrackChange = null;
+    this.shuffleBag = [];
 
     this.schedulerTimer = null;
     this.nextCycleStart = 0;
     this.scheduledUpToBeat = -0.001;
     this.lastChugTime = 0;
+  }
+
+  setOnTrackChange(cb) {
+    this.onTrackChange = typeof cb === 'function' ? cb : null;
+  }
+
+  setAutoShuffle(enabled) {
+    this.autoShuffle = Boolean(enabled);
+  }
+
+  _refillShuffleBag(excludeIdx) {
+    const bag = [];
+    for (let i = 0; i < CLASSICAL_SCORES.length; i += 1) {
+      if (i !== excludeIdx) bag.push(i);
+    }
+    for (let i = bag.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
+    this.shuffleBag = bag;
+  }
+
+  _pickNextRandomTrackIndex() {
+    if (CLASSICAL_SCORES.length <= 1) return 0;
+    if (this.shuffleBag.length === 0) {
+      this._refillShuffleBag(this.trackIndex);
+    }
+    let next = this.shuffleBag.pop();
+    if (next === this.trackIndex) {
+      this._refillShuffleBag(this.trackIndex);
+      next = this.shuffleBag.pop();
+    }
+    return next ?? ((this.trackIndex + 1) % CLASSICAL_SCORES.length);
   }
 
   init() {
@@ -118,6 +154,7 @@ export class SoundEngine {
 
   setTrack(index) {
     this.trackIndex = ((index % CLASSICAL_SCORES.length) + CLASSICAL_SCORES.length) % CLASSICAL_SCORES.length;
+    this.shuffleBag = this.shuffleBag.filter((idx) => idx !== this.trackIndex);
     if (this.isPlayingMusic) {
       this.startMusic();
     }
@@ -126,6 +163,10 @@ export class SoundEngine {
 
   nextTrack() {
     return this.setTrack(this.trackIndex + 1);
+  }
+
+  nextRandomTrack() {
+    return this.setTrack(this._pickNextRandomTrackIndex());
   }
 
   setMuted(muted) {
@@ -142,12 +183,12 @@ export class SoundEngine {
 
   _scheduleMusicLookahead() {
     if (!this.isPlayingMusic || !this.ctx || this.ctx.state !== 'running') return;
-    const score = this.getCurrentScore();
-    const secPerBeat = 60 / score.bpm;
-    const cycleSec = score.totalBeats * secPerBeat;
     const lookaheadTime = this.ctx.currentTime + 0.24;
 
     while (this.nextCycleStart < lookaheadTime) {
+      const score = this.getCurrentScore();
+      const secPerBeat = 60 / score.bpm;
+      const cycleSec = score.totalBeats * secPerBeat;
       const cycleBeatsWindowEnd = Math.min(
         score.totalBeats,
         (lookaheadTime - this.nextCycleStart) / secPerBeat
@@ -159,8 +200,15 @@ export class SoundEngine {
       this.scheduledUpToBeat = cycleBeatsWindowEnd;
 
       if (cycleBeatsWindowEnd >= score.totalBeats - 0.0001) {
-        this.nextCycleStart += cycleSec;
-        this.scheduledUpToBeat = -0.001;
+        if (this.autoShuffle && CLASSICAL_SCORES.length > 1) {
+          this.nextCycleStart += cycleSec + 1.0;
+          this.scheduledUpToBeat = -0.001;
+          this.trackIndex = this._pickNextRandomTrackIndex();
+          this.onTrackChange?.(this.getCurrentScore(), this.trackIndex);
+        } else {
+          this.nextCycleStart += cycleSec;
+          this.scheduledUpToBeat = -0.001;
+        }
       } else {
         break;
       }

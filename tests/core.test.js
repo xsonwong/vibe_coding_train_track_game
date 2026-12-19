@@ -22,6 +22,7 @@ import {
 } from '../src/input/inputManager.js';
 import { SoundEngine } from '../src/audio/soundEngine.js';
 import { CLASSICAL_SCORES, noteToFreq } from '../src/audio/classicalScores.js';
+import { CHINESE_WORDS, pickNextChineseWord } from '../src/data/chineseWords.js';
 
 test('electric train themes never emit smoke while steam and diesel themes emit smoke', () => {
   for (const electricId of ['japan', 'switzerland', 'france', 'hk']) {
@@ -434,4 +435,111 @@ test('route glow colors match station colors and evaluateBoard tracks solvedPair
       assert.ok(owners && owners.has(tr.trainIndex), `solvedPairOwnerMap missing owner ${tr.trainIndex} for ${pk}`);
     }
   }
+});
+
+test('SoundEngine automatically switches to a random different classical track when a piece finishes', () => {
+  const prevWindow = globalThis.window;
+  const makeParam = (val = 1) => ({
+    value: val,
+    setValueAtTime() {},
+    linearRampToValueAtTime() {},
+    exponentialRampToValueAtTime() {},
+    setTargetAtTime() {},
+  });
+  class MockAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    resume() {
+      this.state = 'running';
+      return Promise.resolve();
+    }
+    createGain() {
+      return { gain: makeParam(1), connect() {} };
+    }
+    createDynamicsCompressor() {
+      return { threshold: makeParam(), knee: makeParam(), ratio: makeParam(), connect() {} };
+    }
+    createBiquadFilter() {
+      return { type: 'lowpass', frequency: makeParam(1000), connect() {} };
+    }
+    createDelay() {
+      return { delayTime: makeParam(0.2), connect() {} };
+    }
+    createOscillator() {
+      return { type: 'sine', frequency: makeParam(440), connect() {}, start() {}, stop() {} };
+    }
+  }
+
+  globalThis.window = {
+    AudioContext: MockAudioContext,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  };
+
+  try {
+    const sound = new SoundEngine();
+    const transitions = [];
+    sound.setOnTrackChange((score, idx) => {
+      transitions.push({ id: score.id, idx });
+    });
+    sound.setTrack(0);
+    sound.unlockAndStartMusic();
+
+    const visited = new Set([sound.trackIndex]);
+    let prevIdx = sound.trackIndex;
+
+    // Advance cleanly through 14 track endings to visit all 15 unique classical pieces without immediate repeats
+    for (let step = 0; step < CLASSICAL_SCORES.length - 1; step += 1) {
+      const score = sound.getCurrentScore();
+      const cycleSec = score.totalBeats * (60 / score.bpm);
+      sound.ctx.currentTime = sound.nextCycleStart + cycleSec + 0.05;
+      sound._scheduleMusicLookahead();
+
+      assert.notEqual(sound.trackIndex, prevIdx, 'Track must switch to a different random piece after finishing');
+      visited.add(sound.trackIndex);
+      prevIdx = sound.trackIndex;
+    }
+
+    assert.equal(transitions.length, CLASSICAL_SCORES.length - 1, 'onTrackChange should fire after every finished piece');
+    assert.equal(visited.size, CLASSICAL_SCORES.length, 'Shuffle bag should visit all 15 classical tracks before repeating');
+    sound.stopMusic();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+});
+
+test('CHINESE_WORDS provides 60 valid kid-friendly entries and pickNextChineseWord avoids repeats', () => {
+  assert.ok(CHINESE_WORDS.length >= 60, `Expected at least 60 Chinese words, got ${CHINESE_WORDS.length}`);
+  const ids = new Set();
+
+  for (const item of CHINESE_WORDS) {
+    assert.ok(item.id && !ids.has(item.id), `Duplicate or missing word id: ${item.id}`);
+    ids.add(item.id);
+    assert.ok(item.word.length >= 2 && item.word.length <= 6, `Unexpected word length: ${item.word}`);
+    assert.ok(item.jyutping.length > 0 && item.pinyin.length > 0, `Missing pronunciation for ${item.word}`);
+    assert.ok(item.category.length > 0 && item.meaning.length >= 6, `Missing metadata for ${item.word}`);
+    assert.ok(
+      item.example.includes(item.word),
+      `Example sentence for ${item.word} should include the target word`
+    );
+  }
+
+  // Picking sequentially across the full bank should teach every unique word once before reviewing
+  const learned = [];
+  let lastId = null;
+  for (let i = 0; i < CHINESE_WORDS.length; i += 1) {
+    const picked = pickNextChineseWord(learned, lastId);
+    assert.ok(!learned.includes(picked.id), `Repeated already-learned word ${picked.id} prematurely`);
+    assert.notEqual(picked.id, lastId);
+    learned.push(picked.id);
+    lastId = picked.id;
+  }
+  assert.equal(new Set(learned).size, CHINESE_WORDS.length);
+
+  // After learning all words, review mode still never repeats the immediately previous word
+  const reviewPick = pickNextChineseWord(learned, lastId);
+  assert.notEqual(reviewPick.id, lastId);
 });

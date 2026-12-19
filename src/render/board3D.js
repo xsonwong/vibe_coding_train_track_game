@@ -48,157 +48,6 @@ function createArcBarGeometry(cx, cz, radius, width, height, startA, endA, segme
   return geo;
 }
 
-function drawRoundedRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
-/**
- * Create ultra-distinct, razor-sharp CanvasTextures for Departure vs Destination stations:
- *  - START (出發): Crisp bright WHITE card + bold colored border + Vector House Icon 🏠 + "出發"
- *  - END   (終點): Rich SOLID LINE COLOR banner + shining GOLD frame + Vector Checkered Flag Icon 🏁 + "終點"
- */
-function createStationSignTexture(code, isEnd, accentHex) {
-  const c = document.createElement('canvas');
-  c.width = 320;
-  c.height = 120;
-  const ctx = c.getContext('2d');
-  ctx.clearRect(0, 0, c.width, c.height);
-
-  if (isEnd) {
-    // Vivid solid line-colored plaque with bright gold rim
-    drawRoundedRect(ctx, 6, 6, 308, 108, 22);
-    ctx.fillStyle = accentHex;
-    ctx.fill();
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#fde047';
-    ctx.stroke();
-
-    // Inner subtle dark backing for high legibility
-    drawRoundedRect(ctx, 16, 16, 288, 88, 14);
-    ctx.fillStyle = 'rgba(12, 18, 28, 0.22)';
-    ctx.fill();
-
-    // Bright white number circle
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(56, 60, 31, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = accentHex;
-    ctx.font = '800 42px "Space Grotesk", "Noto Sans TC", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(code, 56, 62);
-
-    // Crisp vector Checkered Finish Flag 🏁 on shining gold flagpole
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(106, 34);
-    ctx.lineTo(106, 88);
-    ctx.stroke();
-
-    // Gold flagpole finial ball
-    ctx.fillStyle = '#fde047';
-    ctx.beginPath();
-    ctx.arc(106, 31, 5, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Waving 3x2 checkered flag cloth (pure white + deep charcoal for max contrast on all 5 colors)
-    const fx = 110;
-    const fy = 35;
-    const cw = 14;
-    const ch = 15;
-    const waveY = [0, -3, 1];
-    for (let col = 0; col < 3; col += 1) {
-      for (let row = 0; row < 2; row += 1) {
-        ctx.fillStyle = (col + row) % 2 === 0 ? '#ffffff' : '#0f172a';
-        ctx.fillRect(fx + col * cw, fy + row * ch + waveY[col], cw + 0.5, ch + 0.5);
-      }
-    }
-    // Crisp gold trim along top & bottom edges of the waving flag
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(fx, fy + waveY[0]);
-    ctx.lineTo(fx + cw, fy + waveY[1]);
-    ctx.lineTo(fx + cw * 2, fy + waveY[2]);
-    ctx.lineTo(fx + cw * 3, fy + waveY[2]);
-    ctx.lineTo(fx + cw * 3, fy + ch * 2 + waveY[2]);
-    ctx.lineTo(fx + cw * 2, fy + ch * 2 + waveY[2]);
-    ctx.lineTo(fx + cw, fy + ch * 2 + waveY[1]);
-    ctx.lineTo(fx, fy + ch * 2 + waveY[0]);
-    ctx.closePath();
-    ctx.stroke();
-
-    // Bold white label
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 48px "Noto Sans TC", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('終點', 166, 63);
-  } else {
-    // High-contrast crisp WHITE plaque with bold colored rim for Departure (Start House)
-    drawRoundedRect(ctx, 6, 6, 308, 108, 22);
-    ctx.fillStyle = '#f8fafc';
-    ctx.fill();
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = accentHex;
-    ctx.stroke();
-
-    // Solid colored number circle
-    ctx.fillStyle = accentHex;
-    ctx.beginPath();
-    ctx.arc(56, 60, 31, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 42px "Space Grotesk", "Noto Sans TC", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(code, 56, 62);
-
-    // Crisp vector House icon 🏠 in the station's line color
-    ctx.fillStyle = accentHex;
-    // Chimney
-    ctx.fillRect(137, 34, 8, 17);
-    // Pitched roof + body
-    ctx.beginPath();
-    ctx.moveTo(126, 29);
-    ctx.lineTo(154, 54);
-    ctx.lineTo(147, 54);
-    ctx.lineTo(147, 85);
-    ctx.lineTo(105, 85);
-    ctx.lineTo(105, 54);
-    ctx.lineTo(98, 54);
-    ctx.closePath();
-    ctx.fill();
-    // Bright white doorway cutout
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(120, 64, 12, 21);
-
-    // Deep slate text
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '800 48px "Noto Sans TC", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('出發', 164, 63);
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /**
  * Create a high-contrast checkered 3D finish flag texture bordered by the station's line color & gold.
  */
@@ -214,10 +63,10 @@ function create3DFlagTexture(accentHex) {
 
   // Inner gold hairline
   ctx.fillStyle = '#fde047';
-  ctx.fillRect(6, 6, 116, 68);
+  ctx.fillRect(7, 7, 114, 66);
 
   // 4x3 crisp checkered pattern
-  const pad = 10;
+  const pad = 11;
   const cols = 4;
   const rows = 3;
   const cw = (128 - pad * 2) / cols;
@@ -243,12 +92,10 @@ export class Board3DRenderer {
     this.root = boardGroup;
     this.tileEntries = [];
     this.animatedProps = [];
-    this.stationSigns = [];
     this.cursorMesh = null;
     this.currentBoard = null;
 
     this._initSharedGeometries();
-    this.signTextureCache = new Map();
     this.materials = {};
     this.lineAccentMats = [];
     this.lineGlowMats = [];
@@ -305,12 +152,11 @@ export class Board3DRenderer {
       endTowerShaft: new THREE.BoxGeometry(0.24, 0.56, 0.24),
       endTowerSpire: new THREE.ConeGeometry(0.2, 0.28, 4),
       endClockBand: new THREE.BoxGeometry(0.26, 0.14, 0.26),
-      endFlagPole: new THREE.CylinderGeometry(0.022, 0.026, 0.62, 8),
-      endFlagFinial: new THREE.SphereGeometry(0.045, 8, 8),
-      endFlagCloth: new THREE.PlaneGeometry(0.44, 0.28),
+      endFlagPole: new THREE.CylinderGeometry(0.025, 0.028, 0.66, 8),
+      endFlagFinial: new THREE.SphereGeometry(0.052, 8, 8),
+      endFlagCloth: new THREE.PlaneGeometry(0.54, 0.34),
       beaconInner: new THREE.RingGeometry(0.35, 0.43, 24),
       beaconOuter: new THREE.RingGeometry(0.45, 0.52, 24),
-      signBoard: new THREE.PlaneGeometry(0.86, 0.32),
       // Scenery primitives
       trunk: new THREE.CylinderGeometry(0.045, 0.065, 0.32, 6),
       pineLow: new THREE.ConeGeometry(0.24, 0.42, 7),
@@ -464,25 +310,12 @@ export class Board3DRenderer {
     };
   }
 
-  _getSignMaterial(code, isEnd, accentHex) {
-    const key = `${code}_${isEnd ? 'END' : 'START'}_${accentHex}`;
-    if (!this.signTextureCache.has(key)) {
-      const tex = createStationSignTexture(code, isEnd, accentHex);
-      this.signTextureCache.set(
-        key,
-        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: true })
-      );
-    }
-    return this.signTextureCache.get(key);
-  }
-
   clear() {
     while (this.root.children.length > 0) {
       this.root.remove(this.root.children[0]);
     }
     this.tileEntries = [];
     this.animatedProps = [];
-    this.stationSigns = [];
     this.cursorMesh = null;
   }
 
@@ -746,13 +579,12 @@ export class Board3DRenderer {
   }
 
   /**
-   * START station: Cozy Pitched-Roof Train House (🏠 出發) + Departure Signal Gantry + Crisp WHITE House Plaque.
+   * START station: Cozy Pitched-Roof Train House (🏠) + Departure Signal Gantry (no floating text labels).
    * Portal cleanly faces EAST, WEST, or SOUTH (never facing away from camera).
    */
   _addStartDepot3D(tileGroup, tile, entry) {
     const dir = tile.exitDir;
     const tIdx = (tile.trainIndex ?? 0) % TRAIN_LINE_COLORS.length;
-    const lineCfg = TRAIN_LINE_COLORS[tIdx];
     const lineMat = this.lineAccentMats[tIdx];
 
     // Charcoal station pad
@@ -816,26 +648,15 @@ export class Board3DRenderer {
     shedGroup.add(postL, postR, beam);
 
     tileGroup.add(shedGroup);
-
-    // Crisp WHITE signboard "🏠 N 出發" facing camera cleanly
-    const signMat = this._getSignMaterial(lineCfg.code, false, lineCfg.hex);
-    const sign = new THREE.Mesh(this.geo.signBoard, signMat);
-    const signScale = this.currentBoard && this.currentBoard.cols >= 14 ? 1.48 : 1.12;
-    sign.scale.setScalar(signScale);
-    sign.position.set(0, 0.86 + (signScale - 1) * 0.22, 0);
-    tileGroup.add(sign);
-    this.stationSigns.push(sign);
   }
 
   /**
    * END station: Tall Grand Flag Terminal + Double Pulsing Station-Colored Beacon Rings
-   * + Tall Golden Flagpole with Animated Fluttering 3D Checkered Goal Flag
-   * + Vivid SOLID-COLOR GOLD-FRAMED "🏁 N 終點" Plaque!
+   * + Tall Golden Flagpole with Animated Fluttering 3D Checkered Goal Flag (no floating text labels).
    */
   _addEndTerminal3D(tileGroup, tile, entry) {
     const dir = tile.entryDir;
     const tIdx = (tile.trainIndex ?? 0) % TRAIN_LINE_COLORS.length;
-    const lineCfg = TRAIN_LINE_COLORS[tIdx];
     const lineMat = this.lineAccentMats[tIdx];
     const beaconMat = this.lineBeaconMats[tIdx];
 
@@ -898,35 +719,34 @@ export class Board3DRenderer {
     spire.castShadow = true;
     bldg.add(spire);
 
-    // Tall Golden Flagpole + Finial + Animated Fluttering 3D Checkered Goal Flag 🏁
+    // Tall Golden Flagpole + Finial + Tilted 3D Checkered Goal Flag optimized for overtop readability
+    const flagAssembly = new THREE.Group();
+    flagAssembly.position.set(0, 0.98, 0);
+    const flagScale = this.currentBoard && this.currentBoard.cols >= 14 ? 1.38 : 1.08;
+    flagAssembly.scale.setScalar(flagScale);
+
     const pole = new THREE.Mesh(this.geo.endFlagPole, this.materials.goldStar);
-    pole.position.set(0, 1.28, 0);
+    pole.position.set(0, 0.33, 0);
     pole.castShadow = true;
-    bldg.add(pole);
+    flagAssembly.add(pole);
 
     const finial = new THREE.Mesh(this.geo.endFlagFinial, this.materials.goldStar);
-    finial.position.set(0, 1.61, 0);
-    bldg.add(finial);
+    finial.position.set(0, 0.68, 0);
+    flagAssembly.add(finial);
 
     const flagPivot = new THREE.Group();
-    flagPivot.position.set(0, 1.43, 0);
+    flagPivot.position.set(0, 0.48, 0);
     const flagMesh = new THREE.Mesh(this.geo.endFlagCloth, this.lineFlagMats[tIdx]);
-    flagMesh.position.set(0.23, 0, 0);
+    flagMesh.position.set(0.28, 0, 0);
+    // Tilt flag slightly upward so the checkered pattern & station color read boldly from steep overtop angles
+    flagMesh.rotation.x = -0.42;
     flagMesh.castShadow = true;
     flagPivot.add(flagMesh);
-    bldg.add(flagPivot);
+    flagAssembly.add(flagPivot);
+    bldg.add(flagAssembly);
     entry.flagPivot = flagPivot;
 
     tileGroup.add(bldg);
-
-    // Vivid colored gold-framed signboard "🏁 N 終點" positioned cleanly above the waving flag
-    const signMat = this._getSignMaterial(lineCfg.code, true, lineCfg.hex);
-    const sign = new THREE.Mesh(this.geo.signBoard, signMat);
-    const signScale = this.currentBoard && this.currentBoard.cols >= 14 ? 1.58 : 1.18;
-    sign.scale.setScalar(signScale);
-    sign.position.set(0, 1.88 + (signScale - 1) * 0.28, 0);
-    tileGroup.add(sign);
-    this.stationSigns.push(sign);
   }
 
   _addScenery3D(tileGroup, kind, gx, gy) {
@@ -1207,16 +1027,10 @@ export class Board3DRenderer {
     this.root.add(cursor);
   }
 
-  update(dt, timeSec, evalResult, cursor, phase, camera = null) {
+  update(dt, timeSec, evalResult, cursor, phase) {
     if (!this.currentBoard) return;
     const { cols, rows } = this.currentBoard;
     const lerpAlpha = 1 - Math.exp(-18 * Math.min(0.05, dt));
-
-    if (camera) {
-      for (const sign of this.stationSigns) {
-        sign.quaternion.copy(camera.quaternion);
-      }
-    }
 
     for (const entry of this.tileEntries) {
       const tile = entry.tile;

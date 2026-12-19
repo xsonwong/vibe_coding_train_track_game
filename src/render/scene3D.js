@@ -61,13 +61,13 @@ export class Scene3D {
       targetZ: 0,
       distance: 12,
       yaw: 0,
-      pitch: 0.88,
+      pitch: 1.18,
     };
     this.camTarget = { ...this.camState };
     this.minDistance = 4.6;
-    this.maxDistance = 36;
-    this.minPitch = 0.42;
-    this.maxPitch = 1.38;
+    this.maxDistance = 38;
+    this.minPitch = 0.45;
+    this.maxPitch = 1.5;
 
     this.raycaster = new THREE.Raycaster();
     this.ndc = new THREE.Vector2();
@@ -161,7 +161,7 @@ export class Scene3D {
     trim.receiveShadow = true;
     this.tableGroup.add(trim);
 
-    this.maxDistance = maxDim * 1.65 + 7;
+    this.maxDistance = maxDim * 1.85 + 8;
     this.minDistance = 4.6;
     this.applyTheme(theme);
     this.fitBoard(true);
@@ -171,15 +171,15 @@ export class Scene3D {
     const maxDim = Math.max(this.cols, this.rows);
     const aspect = Math.max(0.7, this.camera.aspect || 16 / 9);
     const vFovRad = (this.camera.fov * Math.PI) / 180;
-    const fitH = (this.rows * 1.18) / (2 * Math.tan(vFovRad / 2));
-    const fitW = (this.cols * 1.18) / (2 * Math.tan(vFovRad / 2) * aspect);
-    const idealDist = Math.max(fitH, fitW, maxDim * 1.15) * 1.14;
+    const fitH = (this.rows * 1.24) / (2 * Math.tan(vFovRad / 2));
+    const fitW = (this.cols * 1.2) / (2 * Math.tan(vFovRad / 2) * aspect);
+    const idealDist = Math.max(fitH, fitW, maxDim * 1.2) * 1.12;
 
     this.camTarget.targetX = 0;
-    this.camTarget.targetZ = this.rows >= 14 ? 0.45 : 0.15;
+    this.camTarget.targetZ = this.rows >= 14 ? 0.22 : 0.08;
     this.camTarget.distance = Math.min(this.maxDistance, Math.max(this.minDistance, idealDist));
     this.camTarget.yaw = 0;
-    this.camTarget.pitch = maxDim >= 14 ? 0.98 : 0.88;
+    this.camTarget.pitch = maxDim >= 14 ? 1.24 : 1.18;
 
     if (immediate) {
       Object.assign(this.camState, this.camTarget);

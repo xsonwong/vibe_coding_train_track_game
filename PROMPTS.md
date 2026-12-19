@@ -172,6 +172,15 @@
   > 另外音樂播完要隨機切換
   > 在通關係，就教小朋友一個中文詞語才走下一關
 
+### Commit 22 — 更俯瞰 Overtop 視角、移除車站文字標籤、古典樂播完隨機換曲與通關中文詞語小教室
+- **階段說明**：於 `src/render/scene3D.js` 將預設鏡頭仰角提升至更俯瞰的 `68°–71°`（`1.18–1.24 rad`，上限 `1.50 rad`）並最佳化 `fitBoard()` 構圖；於 `src/render/board3D.js` 徹底移除所有車站浮動文字標牌，並放大與微傾 3D 格仔終點旗使其從高空俯瞰一目了然；於 `src/audio/soundEngine.js` 實作不重複洗牌袋機制，每首古典名曲播畢自動隨機切換下一首並透過 `onTrackChange` 同步選單；新增 `src/data/chineseWords.js` 收錄 60 個繁體中文詞語與成語（含香港粵拼、國語拼音、小朋友解釋與例句），重塑 `index.html`、`styles/main.css` 與 `src/main.js` 通關流程為「通關中文詞語小教室」（附 `🔊 朗讀` 語音與 `1.5 秒` 防誤觸閱讀條，確認學會後才進入下一關）；更新 `README.md` 與 `tests/core.test.js`（13/13 全部通過，並完成 `6×6`、`20×20` 五車俯瞰與通關詞語小教室 3D 瀏覽器實機驗證零錯誤）。
+- **交付檔案**：`src/data/chineseWords.js`、`src/render/scene3D.js`、`src/render/board3D.js`、`src/audio/soundEngine.js`、`index.html`、`styles/main.css`、`src/main.js`、`README.md`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 視角可以更加overtop，然後現在有旗，可以把文字標籤拿走
+  > 另外音樂播完要隨機切換
+  > 在通關係，就教小朋友一個中文詞語才走下一關
+
+
 
 
 
