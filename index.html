@@ -88,8 +88,8 @@
       <h2 id="celebration-title">列車全數安全返抵終點！</h2>
       <p id="celebration-subtitle" class="modal-desc">所有列車已沿智慧路線順利到站。</p>
 
-      <!-- Kid-Friendly Traditional Chinese Word Lesson Card (Required before Next Level) -->
-      <section class="word-lesson-card" aria-label="通關中文詞語小教室">
+      <!-- Kid-Friendly Bilingual Vocabulary Lesson Card (Alternates Chinese & English before Next Level) -->
+      <section class="word-lesson-card theme-zh" id="word-lesson-card" aria-label="通關雙語小教室">
         <div class="word-lesson-head">
           <span class="word-lesson-badge" id="word-category">🚂 鐵道旅途</span>
           <span class="word-lesson-progress" id="word-progress">📖 通關中文詞語 · 已學 1 / 60</span>
@@ -102,12 +102,15 @@
         </div>
         <div class="word-lesson-pron" id="word-pron">粵音：sei3 tung1 baat3 daat6 · 國語：sì tōng bā dá</div>
         <div class="word-lesson-row">
-          <span class="word-tag">意思</span>
+          <span class="word-tag" id="word-meaning-tag">意思</span>
           <span id="word-meaning">形容道路或鐵路向四面八方伸展，去哪裡都非常方便。</span>
         </div>
         <div class="word-lesson-row">
-          <span class="word-tag">例句</span>
-          <span id="word-example">這座城市的鐵路網四通八達，火車可以輕鬆開往每個車站。</span>
+          <span class="word-tag" id="word-example-tag">例句</span>
+          <div class="word-example-wrap">
+            <div id="word-example">這座城市的鐵路網四通八達，火車可以輕鬆開往每個車站。</div>
+            <div class="word-example-zh" id="word-example-zh" hidden></div>
+          </div>
         </div>
       </section>
 
@@ -183,13 +186,13 @@
 
       <section class="menu-section">
         <div class="section-head">
-          <h3>🎥 鏡頭視角、詞語小教室與操作說明</h3>
-          <span id="menu-words-summary" class="summary-chip">📖 已學中文詞語：0 / 60</span>
+          <h3>🎥 鏡頭視角、中英小教室與操作說明</h3>
+          <span id="menu-words-summary" class="summary-chip">📖 中 0/60 · 🔤 英 0/60</span>
         </div>
         <div class="prefs-row">
           <label class="toggle-label">
             <input id="chk-auto-speak-word" type="checkbox" checked />
-            <span>🔊 通關時自動朗讀中文詞語</span>
+            <span>🔊 通關時自動朗讀中英詞語</span>
           </label>
           <label class="toggle-label">
             <input id="chk-follow-train" type="checkbox" />

@@ -23,6 +23,11 @@ import {
 import { SoundEngine } from '../src/audio/soundEngine.js';
 import { CLASSICAL_SCORES, noteToFreq } from '../src/audio/classicalScores.js';
 import { CHINESE_WORDS, pickNextChineseWord } from '../src/data/chineseWords.js';
+import {
+  ENGLISH_WORDS,
+  pickAlternatingLesson,
+  pickNextEnglishWord,
+} from '../src/data/englishWords.js';
 
 test('electric train themes never emit smoke while steam and diesel themes emit smoke', () => {
   for (const electricId of ['japan', 'switzerland', 'france', 'hk']) {
@@ -542,4 +547,67 @@ test('CHINESE_WORDS provides 60 valid kid-friendly entries and pickNextChineseWo
   // After learning all words, review mode still never repeats the immediately previous word
   const reviewPick = pickNextChineseWord(learned, lastId);
   assert.notEqual(reviewPick.id, lastId);
+});
+
+test('ENGLISH_WORDS provides 60 valid kid-friendly entries and pickAlternatingLesson strictly alternates zh/en', () => {
+  assert.ok(ENGLISH_WORDS.length >= 60, `Expected at least 60 English words, got ${ENGLISH_WORDS.length}`);
+  const ids = new Set();
+
+  for (const item of ENGLISH_WORDS) {
+    assert.ok(item.id && !ids.has(item.id), `Duplicate or missing English word id: ${item.id}`);
+    ids.add(item.id);
+    assert.ok(/^[A-Za-z][A-Za-z -]{1,24}$/.test(item.word), `Invalid English word: ${item.word}`);
+    assert.ok(item.pos.length > 0 && item.phonetic.startsWith('/'), `Missing pos/IPA for ${item.word}`);
+    assert.ok(item.category.length > 0 && item.zhMeaning.length >= 6, `Missing Chinese meaning for ${item.word}`);
+    assert.ok(item.exampleZh.length >= 6, `Missing Chinese example translation for ${item.word}`);
+    assert.ok(
+      item.example.toLowerCase().includes(item.word.toLowerCase()),
+      `English example for ${item.word} should contain the word`
+    );
+  }
+
+  // Verify pickNextEnglishWord visits all 60 unique words without premature repeat
+  const learnedEnCheck = [];
+  let lastEnCheck = null;
+  for (let i = 0; i < ENGLISH_WORDS.length; i += 1) {
+    const w = pickNextEnglishWord(learnedEnCheck, lastEnCheck);
+    assert.ok(!learnedEnCheck.includes(w.id));
+    assert.notEqual(w.id, lastEnCheck);
+    learnedEnCheck.push(w.id);
+    lastEnCheck = w.id;
+  }
+  assert.equal(new Set(learnedEnCheck).size, ENGLISH_WORDS.length);
+
+  // Verify strict alternating ("梅花間竹") sequence: zh -> en -> zh -> en ...
+  let nextLang = 'zh';
+  const learnedZh = [];
+  const learnedEn = [];
+  let lastZhId = null;
+  let lastEnId = null;
+  const sequence = [];
+
+  for (let level = 1; level <= 10; level += 1) {
+    const res = pickAlternatingLesson({
+      nextLang,
+      learnedZhIds: learnedZh,
+      learnedEnIds: learnedEn,
+      lastZhId,
+      lastEnId,
+    });
+    sequence.push(res.lang);
+    assert.equal(res.lang, level % 2 === 1 ? 'zh' : 'en');
+    assert.equal(res.nextLang, level % 2 === 1 ? 'en' : 'zh');
+    if (res.lang === 'zh') {
+      learnedZh.push(res.entry.id);
+      lastZhId = res.entry.id;
+    } else {
+      learnedEn.push(res.entry.id);
+      lastEnId = res.entry.id;
+    }
+    nextLang = res.nextLang;
+  }
+
+  assert.deepEqual(sequence, ['zh', 'en', 'zh', 'en', 'zh', 'en', 'zh', 'en', 'zh', 'en']);
+  assert.equal(new Set(learnedZh).size, 5);
+  assert.equal(new Set(learnedEn).size, 5);
 });

@@ -186,6 +186,13 @@
 - **對應 Prompt**：
   > 好好，加埋學英文，梅花間竹
 
+### Commit 24 — 新增 60 個兒童英文單字庫與中英「梅花間竹」通關雙語小教室
+- **階段說明**：新增 `src/data/englishWords.js` 收錄 60 個兒童英文單字（含詞性、IPA 國際音標、繁體中文解釋、英文例句與中文翻譯）及 `pickAlternatingLesson()` 嚴格中英交替調度器；於 `index.html`、`styles/main.css` 與 `src/main.js` 實作暖金中文卡與湛藍英文卡的「梅花間竹」通關輪替、不區分大小寫例句單字高亮、自動切換粵語／英語語音朗讀，並於 `☰ 選單` 持久化顯示 `📖 中 X/60 · 🔤 英 Y/60` 學習進度；更新 `README.md` 與 `tests/core.test.js`（14/14 全部通過，並於瀏覽器連過兩關實機驗證「中文 → 英文」交替零錯誤）。
+- **交付檔案**：`src/data/englishWords.js`、`index.html`、`styles/main.css`、`src/main.js`、`README.md`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 好好，加埋學英文，梅花間竹
+
+
 
 
 

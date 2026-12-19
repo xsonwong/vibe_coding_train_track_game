@@ -8,7 +8,8 @@ import { isRotatableTrack, isTileAlignedToSolution, rotateTile } from './core/ti
 import { buildTrainSpline, evaluateBoard } from './core/solver.js';
 import { generateLevel, getHintTile } from './core/generator.js';
 import { THEMES } from './data/themes.js';
-import { CHINESE_WORDS, pickNextChineseWord } from './data/chineseWords.js';
+import { CHINESE_WORDS } from './data/chineseWords.js';
+import { ENGLISH_WORDS, pickAlternatingLesson } from './data/englishWords.js';
 import { CLASSICAL_SCORES } from './audio/classicalScores.js';
 import { SoundEngine } from './audio/soundEngine.js';
 import { Scene3D } from './render/scene3D.js';
@@ -58,6 +59,8 @@ class WorldRail3DGame {
       lockedTheme: Boolean(saved.lockedTheme),
       autoSpeakWord: saved.autoSpeakWord !== undefined ? Boolean(saved.autoSpeakWord) : true,
       learnedWords: Array.isArray(saved.learnedWords) ? saved.learnedWords : [],
+      learnedEnglishWords: Array.isArray(saved.learnedEnglishWords) ? saved.learnedEnglishWords : [],
+      nextLessonLang: saved.nextLessonLang === 'en' ? 'en' : 'zh',
       stamps: saved.stamps && typeof saved.stamps === 'object' ? saved.stamps : {},
       musicIndex: Number.isInteger(saved.musicIndex) ? saved.musicIndex : 0,
       muted: Boolean(saved.muted),
@@ -75,7 +78,9 @@ class WorldRail3DGame {
     this.idlePreviewSplines = [];
     this.cameraFollowTrain = false;
     this.boostTimer = 0;
-    this.currentLessonWord = null;
+    this.currentLesson = null; // { lang: 'zh' | 'en', entry }
+    this.lastZhWordId = null;
+    this.lastEnWordId = null;
     this.lessonReadRemaining = 0;
 
     this.canvas = document.getElementById('game-canvas');
@@ -121,12 +126,16 @@ class WorldRail3DGame {
       statLevel: document.getElementById('stat-level'),
       statGrid: document.getElementById('stat-grid'),
       statMoves: document.getElementById('stat-moves'),
+      wordLessonCard: document.getElementById('word-lesson-card'),
       wordCategory: document.getElementById('word-category'),
       wordProgress: document.getElementById('word-progress'),
       wordTerm: document.getElementById('word-term'),
       wordPron: document.getElementById('word-pron'),
+      wordMeaningTag: document.getElementById('word-meaning-tag'),
       wordMeaning: document.getElementById('word-meaning'),
+      wordExampleTag: document.getElementById('word-example-tag'),
       wordExample: document.getElementById('word-example'),
+      wordExampleZh: document.getElementById('word-example-zh'),
       btnSpeakWord: document.getElementById('btn-speak-word'),
       btnNextLevel: document.getElementById('btn-next-level'),
       lessonReadFill: document.getElementById('lesson-read-fill'),
@@ -593,20 +602,28 @@ class WorldRail3DGame {
   _renderExampleSentence(example, word) {
     const el = this.dom.wordExample;
     el.textContent = '';
-    if (!word || !example.includes(word)) {
+    if (!word) {
       el.textContent = example;
       return;
     }
-    const parts = example.split(word);
-    parts.forEach((part, idx) => {
-      if (part) el.appendChild(document.createTextNode(part));
-      if (idx < parts.length - 1) {
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(`(${escaped})`, 'gi');
+    const parts = example.split(regex);
+    if (parts.length <= 1) {
+      el.textContent = example;
+      return;
+    }
+    for (const part of parts) {
+      if (!part) continue;
+      if (part.toLowerCase() === word.toLowerCase()) {
         const span = document.createElement('span');
         span.className = 'word-highlight';
-        span.textContent = word;
+        span.textContent = part;
         el.appendChild(span);
+      } else {
+        el.appendChild(document.createTextNode(part));
       }
-    });
+    }
   }
 
   _stopWordSpeech() {
@@ -620,27 +637,38 @@ class WorldRail3DGame {
   }
 
   speakCurrentWord(force = false) {
-    const lesson = this.currentLessonWord;
-    if (!lesson) return;
+    const current = this.currentLesson;
+    if (!current?.entry) return;
     if (!force && (!this.state.autoSpeakWord || this.state.muted)) return;
     try {
       if (typeof window === 'undefined' || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
         return;
       }
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(`${lesson.word}。${lesson.meaning}`);
+      const { lang, entry } = current;
+      const text =
+        lang === 'en'
+          ? `${entry.word}. ${entry.example}`
+          : `${entry.word}。${entry.meaning}`;
+      const utter = new SpeechSynthesisUtterance(text);
       const voices = window.speechSynthesis.getVoices?.() || [];
-      const preferredVoice =
-        voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('zh-hk')) ||
-        voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('zh-tw')) ||
-        voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('zh'));
-      if (preferredVoice) {
-        utter.voice = preferredVoice;
-        utter.lang = preferredVoice.lang;
+      let preferredVoice = null;
+      if (lang === 'en') {
+        preferredVoice =
+          voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en-gb')) ||
+          voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en-us')) ||
+          voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+        utter.lang = preferredVoice ? preferredVoice.lang : 'en-GB';
+        utter.rate = 0.86;
       } else {
-        utter.lang = 'zh-HK';
+        preferredVoice =
+          voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('zh-hk')) ||
+          voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('zh-tw')) ||
+          voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('zh'));
+        utter.lang = preferredVoice ? preferredVoice.lang : 'zh-HK';
+        utter.rate = 0.88;
       }
-      utter.rate = 0.88;
+      if (preferredVoice) utter.voice = preferredVoice;
       window.speechSynthesis.speak(utter);
     } catch {
       // Gracefully ignore when browser lacks speech voices
@@ -649,9 +677,16 @@ class WorldRail3DGame {
 
   _setNextLevelButtonReady(ready) {
     this.dom.btnNextLevel.disabled = !ready;
-    this.dom.btnNextLevel.innerHTML = ready
-      ? '✅ 學識啦！下一站出發 <span class="kbd-chip">A / Space</span>'
-      : '📖 先讀一讀今日詞語…';
+    const isEn = this.currentLesson?.lang === 'en';
+    if (ready) {
+      this.dom.btnNextLevel.innerHTML = isEn
+        ? '✅ Got it! 下一站出發 <span class="kbd-chip">A / Space</span>'
+        : '✅ 學識啦！下一站出發 <span class="kbd-chip">A / Space</span>';
+    } else {
+      this.dom.btnNextLevel.innerHTML = isEn
+        ? '🔤 先讀一讀今日英文單字…'
+        : '📖 先讀一讀今日中文詞語…';
+    }
   }
 
   completeTrainArrival() {
@@ -671,11 +706,27 @@ class WorldRail3DGame {
     const t = this.board.theme;
     this.state.stamps[t.id] = (this.state.stamps[t.id] || 0) + 1;
 
-    // Pick a fresh Traditional Chinese word to teach the child before the next level
-    const lesson = pickNextChineseWord(this.state.learnedWords, this.currentLessonWord?.id);
-    this.currentLessonWord = lesson;
-    if (lesson && !this.state.learnedWords.includes(lesson.id)) {
-      this.state.learnedWords.push(lesson.id);
+    // Strictly alternate ("梅花間竹") between Chinese and English lessons across cleared levels
+    const picked = pickAlternatingLesson({
+      nextLang: this.state.nextLessonLang,
+      learnedZhIds: this.state.learnedWords,
+      learnedEnIds: this.state.learnedEnglishWords,
+      lastZhId: this.lastZhWordId,
+      lastEnId: this.lastEnWordId,
+    });
+    this.currentLesson = picked;
+    this.state.nextLessonLang = picked.nextLang;
+
+    if (picked.lang === 'en') {
+      this.lastEnWordId = picked.entry.id;
+      if (!this.state.learnedEnglishWords.includes(picked.entry.id)) {
+        this.state.learnedEnglishWords.push(picked.entry.id);
+      }
+    } else {
+      this.lastZhWordId = picked.entry.id;
+      if (!this.state.learnedWords.includes(picked.entry.id)) {
+        this.state.learnedWords.push(picked.entry.id);
+      }
     }
     this.persist();
     this.renderSettingsGrids();
@@ -684,18 +735,40 @@ class WorldRail3DGame {
     this.dom.celebrationStamp.textContent = `${t.flag} ${t.country} 鐵道印章 +1`;
     this.dom.celebrationTitle.textContent =
       n > 1 ? `${n} 架列車全數安全返抵 ${t.city} 終點！` : `順利抵達 ${t.city} 終點站！`;
-    this.dom.celebrationSubtitle.textContent = `學識一個中文詞語，就開往下一站啦！`;
     this.dom.statLevel.textContent = `第 ${this.state.levelNumber} 關`;
     this.dom.statGrid.textContent = `${this.board.cols}×${this.board.rows} · ${n}車`;
     this.dom.statMoves.textContent = `${this.board.movesCount} 次`;
 
-    // Populate Chinese Vocabulary Lesson Card
-    this.dom.wordCategory.textContent = lesson.category;
-    this.dom.wordProgress.textContent = `📖 通關中文詞語 · 已學 ${this.state.learnedWords.length} / ${CHINESE_WORDS.length}`;
-    this.dom.wordTerm.textContent = lesson.word;
-    this.dom.wordPron.textContent = `粵音：${lesson.jyutping} · 國語：${lesson.pinyin}`;
-    this.dom.wordMeaning.textContent = lesson.meaning;
-    this._renderExampleSentence(lesson.example, lesson.word);
+    // Populate Bilingual Vocabulary Lesson Card (theme-zh vs theme-en)
+    const entry = picked.entry;
+    this.dom.wordLessonCard.classList.toggle('theme-en', picked.lang === 'en');
+    this.dom.wordLessonCard.classList.toggle('theme-zh', picked.lang === 'zh');
+    this.dom.wordCategory.textContent = entry.category;
+    this.dom.wordTerm.textContent = entry.word;
+
+    if (picked.lang === 'en') {
+      this.dom.celebrationSubtitle.textContent = '先學一個英文單字，下一關就輪到中文詞語！';
+      this.dom.wordProgress.textContent = `🔤 通關英文單字 · 已學 ${this.state.learnedEnglishWords.length} / ${ENGLISH_WORDS.length}（下關中文）`;
+      this.dom.wordPron.textContent = `${entry.pos} · ${entry.phonetic}`;
+      this.dom.wordMeaningTag.textContent = '中文';
+      this.dom.wordMeaning.textContent = entry.zhMeaning;
+      this.dom.wordExampleTag.textContent = '例句';
+      this._renderExampleSentence(entry.example, entry.word);
+      this.dom.wordExampleZh.textContent = entry.exampleZh;
+      this.dom.wordExampleZh.hidden = false;
+      this.dom.btnSpeakWord.textContent = '🔊 Read';
+    } else {
+      this.dom.celebrationSubtitle.textContent = '先學一個中文詞語，下一關就輪到英文單字！';
+      this.dom.wordProgress.textContent = `📖 通關中文詞語 · 已學 ${this.state.learnedWords.length} / ${CHINESE_WORDS.length}（下關英文）`;
+      this.dom.wordPron.textContent = `粵音：${entry.jyutping} · 國語：${entry.pinyin}`;
+      this.dom.wordMeaningTag.textContent = '意思';
+      this.dom.wordMeaning.textContent = entry.meaning;
+      this.dom.wordExampleTag.textContent = '例句';
+      this._renderExampleSentence(entry.example, entry.word);
+      this.dom.wordExampleZh.textContent = '';
+      this.dom.wordExampleZh.hidden = true;
+      this.dom.btnSpeakWord.textContent = '🔊 朗讀';
+    }
 
     // Brief 1.5s read guard prevents accidental whistle-key skip so the child always sees the word
     this.lessonReadRemaining = WORD_READ_GUARD_SEC;
@@ -882,7 +955,7 @@ class WorldRail3DGame {
     }
 
     if (this.dom.menuWordsSummary) {
-      this.dom.menuWordsSummary.textContent = `📖 已學中文詞語：${this.state.learnedWords.length} / ${CHINESE_WORDS.length}`;
+      this.dom.menuWordsSummary.textContent = `📖 中 ${this.state.learnedWords.length}/${CHINESE_WORDS.length} · 🔤 英 ${this.state.learnedEnglishWords.length}/${ENGLISH_WORDS.length}`;
     }
 
     // Classical Music
