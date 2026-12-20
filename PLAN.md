@@ -355,6 +355,35 @@ vibe_coding_train_track_game/
 1. **Commit 23 (`docs`)**：更新 `PLAN.md` 與 `PROMPTS.md`（先計劃再開工）。
 2. **Commit 24 (`feat(bilingual)`)**：新增 `src/data/englishWords.js` 60 個英文單字庫、串接中英「梅花間竹」交替教學與雙語語音朗讀、更新 `index.html`、`styles/main.css`、`src/main.js`、`README.md` 與 `tests/core.test.js`，並於瀏覽器實機連過兩關驗證「第 1 關中文 → 第 2 關英文」交替效果。
 
+---
+
+# V4.2 共用路軌混色渲染計劃書（多條路線交匯時混合顏色，不再由單一顏色主導）
+
+## 改版目標
+
+當 2 至 5 架列車共用同一段直軌、彎軌、交叉或道岔時，原本只取首號車的單一顏色渲染（例如紅線與藍線共用路段時完全被紅色蓋過）。本次升級改為**即時鮮明混色渲染**：
+
+1. **純函式鮮明光色混合演算法 (`src/core/constants.js` — `blendLineColors`)**：
+   - 單一列車通過：維持該車站 100% 原色（`solvedGlowHex` / `glowHex`）。
+   - 多條路線共用同一路段（支援 2–5 線任意組合，順序無關）：以各線 RGB 均值搭配峰值正規化（Max-Channel Luminance Normalization）混合出明亮清澈的複合發光色，避免傳統平均法變灰變啡：
+     - **紅＋藍** → 亮品紫 (`#ff87fc`)
+     - **紅＋綠** → 亮金黃 (`#ffed80`)
+     - **藍＋綠** → 亮青藍 (`#30f0ff`)
+     - **綠＋橙** → 亮青檸黃 (`#e6ff45`)
+     - **三原色以上交匯** → 明亮星白光色
+2. **3D 路軌與道岔信號燈動態混色快取 (`src/render/board3D.js`)**：
+   - 建立 `blendedGlowCache` 材質快取（以排序後的列車索引集合＋已貫通旗標為 key），零額外每幀 GC 負擔。
+   - 無論共用路段是「雙線皆已貫通」、「雙線皆連通中」或「一線已貫通＋一線連通中」，皆把所有流經該路段的列車編號一起混色顯示；道岔指示燈（`switchLamp`）亦同步顯示該格所有流經路線的混合色。
+3. **單元測試與 3D 瀏覽器實機驗證**：
+   - 擴充 `tests/core.test.js` 驗證 `blendLineColors` 單線不變、多線順序對稱性、亮色不混濁以及多線共用路段色相正確。
+   - 於 3D 瀏覽器開啟 3 車 `8×8` 地圖實機截圖驗證多路線共用路軌呈現清晰混合光色。
+
+## 分階段 Commit 規劃
+
+1. **Commit 25 (`docs`)**：更新 `PLAN.md` 與 `PROMPTS.md`（先計劃再開工）。
+2. **Commit 26 (`feat(render-3d)`)**：實作 `blendLineColors` 與 `Board3DRenderer` 共用路軌＋道岔燈混色快取，更新 `README.md` 與 `tests/core.test.js` 並完成 3D 瀏覽器驗證。
+
+
 
 
 
