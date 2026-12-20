@@ -198,6 +198,13 @@
 - **對應 Prompt**：
   > 如果兩條路一齊，應該要混合顏色，而唔係一隻顏色主導
 
+### Commit 26 — 共用路軌與道岔信號燈鮮明混色渲染（多路線交匯不再單色主導）
+- **階段說明**：於 `src/core/constants.js` 新增純函式 `blendLineColors()`，以峰值正規化 RGB 混色演算法讓多條路線共用同一路段時呈現鮮明複合光色（紅＋藍＝亮紫、紅＋綠＝金黃、藍＋綠＝亮青、三線以上＝明亮星白），單線維持車站原色；於 `src/core/solver.js` 新增 `activePairOwnerMap` 區分已貫通實際路線與未貫通連通範圍，確保專屬路段維持純色、僅真正共用重疊的路段與道岔燈（`src/render/board3D.js` 搭配 `blendedGlowCache` 快取）顯示混合色；更新 `README.md` 與 `tests/core.test.js`（15/15 通過並完成無快取 3D 瀏覽器 3 車實機截圖驗證零錯誤）。
+- **交付檔案**：`src/core/constants.js`、`src/core/solver.js`、`src/render/board3D.js`、`README.md`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 如果兩條路一齊，應該要混合顏色，而唔係一隻顏色主導
+
+
 
 
 

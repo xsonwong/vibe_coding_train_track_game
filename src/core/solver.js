@@ -331,8 +331,9 @@ export function evaluateBoard(board) {
   const energizedPairs = new Set();
   const solvedPairs = new Set();
   const visitedWaypoints = new Set();
-  const pairOwnerMap = new Map(); // pairKey -> Set<trainIndex>
-  const solvedPairOwnerMap = new Map(); // pairKey -> Set<trainIndex>
+  const pairOwnerMap = new Map(); // pairKey -> Set<trainIndex> (all BFS reachable)
+  const solvedPairOwnerMap = new Map(); // pairKey -> Set<trainIndex> (solved route segments)
+  const activePairOwnerMap = new Map(); // pairKey -> Set<trainIndex> (solved routes + unsolved reachable)
 
   for (const tIdx of trainIndices) {
     const startTile = startsByTrain.get(tIdx);
@@ -373,6 +374,11 @@ export function evaluateBoard(board) {
       if (!solvedPairOwnerMap.has(spk)) solvedPairOwnerMap.set(spk, new Set());
       solvedPairOwnerMap.get(spk).add(tIdx);
     }
+    const activeSet = res.isSolved ? res.routePairs : res.reachablePairs;
+    for (const apk of activeSet) {
+      if (!activePairOwnerMap.has(apk)) activePairOwnerMap.set(apk, new Set());
+      activePairOwnerMap.get(apk).add(tIdx);
+    }
     for (const wp of res.visitedWaypoints) visitedWaypoints.add(wp);
   }
 
@@ -393,6 +399,7 @@ export function evaluateBoard(board) {
     solvedPairs,
     pairOwnerMap,
     solvedPairOwnerMap,
+    activePairOwnerMap,
     visitedWaypoints,
     totalWaypoints,
     missingWaypoints,

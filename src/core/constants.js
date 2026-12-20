@@ -86,6 +86,54 @@ export const TRAIN_LINE_COLORS = Object.freeze([
   },
 ]);
 
+/**
+ * Blend the colors of multiple railway lines sharing the same track segment.
+ * Uses max-channel luminance normalization so overlapping routes (e.g. Red + Blue -> Violet,
+ * Red + Green -> Bright Gold, Blue + Green -> Vivid Cyan) stay luminous and never turn muddy.
+ */
+export function blendLineColors(trainIndices, isSolved = true) {
+  const unique = Array.from(
+    new Set(
+      Array.from(trainIndices || []).map(
+        (idx) => ((idx % TRAIN_LINE_COLORS.length) + TRAIN_LINE_COLORS.length) % TRAIN_LINE_COLORS.length
+      )
+    )
+  ).sort((a, b) => a - b);
+
+  if (unique.length === 0) {
+    return isSolved ? TRAIN_LINE_COLORS[0].solvedGlowHex : TRAIN_LINE_COLORS[0].glowHex;
+  }
+  if (unique.length === 1) {
+    const line = TRAIN_LINE_COLORS[unique[0]];
+    return isSolved ? line.solvedGlowHex : line.glowHex;
+  }
+
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  for (const idx of unique) {
+    const hex = isSolved ? TRAIN_LINE_COLORS[idx].solvedGlowHex : TRAIN_LINE_COLORS[idx].glowHex;
+    rSum += parseInt(hex.slice(1, 3), 16);
+    gSum += parseInt(hex.slice(3, 5), 16);
+    bSum += parseInt(hex.slice(5, 7), 16);
+  }
+
+  const n = unique.length;
+  let r = rSum / n;
+  let g = gSum / n;
+  let b = bSum / n;
+
+  const peak = Math.max(r, g, b, 1);
+  const targetPeak = isSolved ? 255 : 242;
+  const scale = targetPeak / peak;
+  r = Math.min(255, Math.round(r * scale));
+  g = Math.min(255, Math.round(g * scale));
+  b = Math.min(255, Math.round(b * scale));
+
+  const toHex = (v) => v.toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
 export const DIFFICULTY_MODES = Object.freeze({
   journey: {
     id: 'journey',

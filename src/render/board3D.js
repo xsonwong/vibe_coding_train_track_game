@@ -1,5 +1,12 @@
 import * as THREE from '../../vendor/three/three.module.js';
-import { DIR, DIR_DX, DIR_DY, TILE_TYPE, TRAIN_LINE_COLORS } from '../core/constants.js';
+import {
+  DIR,
+  DIR_DX,
+  DIR_DY,
+  TILE_TYPE,
+  TRAIN_LINE_COLORS,
+  blendLineColors,
+} from '../core/constants.js';
 import { isRotatableTrack } from '../core/tiles.js';
 import { makePairKey } from '../core/solver.js';
 
@@ -103,6 +110,7 @@ export class Board3DRenderer {
     this.lineBeaconMats = [];
     this.lineBeaconSolvedMats = [];
     this.lineFlagMats = [];
+    this.blendedGlowCache = new Map();
   }
 
   _initSharedGeometries() {
@@ -184,6 +192,8 @@ export class Board3DRenderer {
       m?.map?.dispose?.();
       m?.dispose?.();
     });
+    this.blendedGlowCache.forEach((m) => m?.dispose?.());
+    this.blendedGlowCache.clear();
 
     const p = theme.palette;
 
@@ -1027,6 +1037,34 @@ export class Board3DRenderer {
     this.root.add(cursor);
   }
 
+  _getRouteMaterial(owners, isSolved) {
+    const len = TRAIN_LINE_COLORS.length;
+    const unique = [];
+    if (owners) {
+      for (const rawIdx of owners) {
+        const idx = ((rawIdx % len) + len) % len;
+        if (!unique.includes(idx)) unique.push(idx);
+      }
+    }
+    if (unique.length === 0) {
+      return isSolved ? this.lineSolvedMats[0] : this.lineGlowMats[0];
+    }
+    if (unique.length === 1) {
+      return isSolved ? this.lineSolvedMats[unique[0]] : this.lineGlowMats[unique[0]];
+    }
+    unique.sort((a, b) => a - b);
+    const key = `${unique.join(',')}_${isSolved ? 'S' : 'E'}`;
+    let mat = this.blendedGlowCache.get(key);
+    if (!mat) {
+      const hex = blendLineColors(unique, isSolved);
+      mat = isSolved
+        ? new THREE.MeshBasicMaterial({ color: hex })
+        : new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.78 });
+      this.blendedGlowCache.set(key, mat);
+    }
+    return mat;
+  }
+
   update(dt, timeSec, evalResult, cursor, phase) {
     if (!this.currentBoard) return;
     const { cols, rows } = this.currentBoard;
@@ -1053,32 +1091,26 @@ export class Board3DRenderer {
         const targetY = selected ? 0.055 : 0;
         entry.rotGroup.position.y += (targetY - entry.rotGroup.position.y) * lerpAlpha;
 
-        let litLineIdx = -1;
+        const tileOwners = new Set();
         const rot = tile.rotation;
         for (const br of entry.glowBranches) {
           const pA = (br.basePorts[0] + rot) % 4;
           const pB = (br.basePorts[1] + rot) % 4;
           const pairKey = makePairKey(tile.x, tile.y, pA, pB);
 
-          if (evalResult.solvedPairs?.has(pairKey)) {
-            const owners =
-              evalResult.solvedPairOwnerMap?.get(pairKey) || evalResult.pairOwnerMap?.get(pairKey);
-            let chosenIdx = 0;
-            if (owners && owners.size > 0) {
-              chosenIdx = owners.values().next().value % this.lineSolvedMats.length;
-            }
+          const ownerMap = evalResult.activePairOwnerMap ?? evalResult.pairOwnerMap;
+          const activeOwners = ownerMap?.get(pairKey);
+          const solvedOwners = evalResult.solvedPairOwnerMap?.get(pairKey);
+
+          if ((solvedOwners && solvedOwners.size > 0) || evalResult.solvedPairs?.has(pairKey)) {
+            const owners = activeOwners && activeOwners.size > 0 ? activeOwners : solvedOwners;
             br.mesh.visible = true;
-            br.mesh.material = this.lineSolvedMats[chosenIdx];
-            litLineIdx = chosenIdx;
-          } else if (evalResult.energizedPairs?.has(pairKey)) {
-            const owners = evalResult.pairOwnerMap?.get(pairKey);
-            let chosenIdx = 0;
-            if (owners && owners.size > 0) {
-              chosenIdx = owners.values().next().value % this.lineGlowMats.length;
-            }
+            br.mesh.material = this._getRouteMaterial(owners, true);
+            if (owners) owners.forEach((idx) => tileOwners.add(idx));
+          } else if (activeOwners && activeOwners.size > 0) {
             br.mesh.visible = true;
-            br.mesh.material = this.lineGlowMats[chosenIdx];
-            if (litLineIdx < 0) litLineIdx = chosenIdx;
+            br.mesh.material = this._getRouteMaterial(activeOwners, false);
+            activeOwners.forEach((idx) => tileOwners.add(idx));
           } else {
             br.mesh.visible = false;
           }
@@ -1086,7 +1118,9 @@ export class Board3DRenderer {
 
         if (entry.switchLamp) {
           entry.switchLamp.material =
-            litLineIdx >= 0 ? this.lineSolvedMats[litLineIdx] : this.materials.switchLampOff;
+            tileOwners.size > 0
+              ? this._getRouteMaterial(tileOwners, true)
+              : this.materials.switchLampOff;
         }
       }
 

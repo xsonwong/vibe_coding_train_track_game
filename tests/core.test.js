@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DIR, TILE_TYPE, TRAIN_LINE_COLORS } from '../src/core/constants.js';
+import { DIR, TILE_TYPE, TRAIN_LINE_COLORS, blendLineColors } from '../src/core/constants.js';
 import {
   createTile,
   findExitPort,
@@ -610,4 +610,55 @@ test('ENGLISH_WORDS provides 60 valid kid-friendly entries and pickAlternatingLe
   assert.deepEqual(sequence, ['zh', 'en', 'zh', 'en', 'zh', 'en', 'zh', 'en', 'zh', 'en']);
   assert.equal(new Set(learnedZh).size, 5);
   assert.equal(new Set(learnedEn).size, 5);
+});
+
+test('blendLineColors preserves single-line colors and vividly blends overlapping routes symmetrically', () => {
+  const parseRgb = (hex) => [
+    parseInt(hex.slice(1, 3), 16),
+    parseInt(hex.slice(3, 5), 16),
+    parseInt(hex.slice(5, 7), 16),
+  ];
+
+  // Single owner returns exact station route color
+  for (let i = 0; i < TRAIN_LINE_COLORS.length; i += 1) {
+    assert.equal(blendLineColors([i], true), TRAIN_LINE_COLORS[i].solvedGlowHex);
+    assert.equal(blendLineColors([i], false), TRAIN_LINE_COLORS[i].glowHex);
+  }
+
+  // Order-independent & distinct from either individual color
+  const redBlue = blendLineColors([0, 1], true);
+  assert.equal(redBlue, blendLineColors(new Set([1, 0]), true));
+  assert.notEqual(redBlue, TRAIN_LINE_COLORS[0].solvedGlowHex);
+  assert.notEqual(redBlue, TRAIN_LINE_COLORS[1].solvedGlowHex);
+  const [rbR, rbG, rbB] = parseRgb(redBlue);
+  assert.ok(rbR >= 220 && rbB >= 220 && rbG < 180, `Red+Blue should blend into vivid violet/magenta, got ${redBlue}`);
+
+  const redGreen = blendLineColors([0, 2], true);
+  const [rgR, rgG, rgB] = parseRgb(redGreen);
+  assert.ok(rgR >= 220 && rgG >= 210 && rgB < 160, `Red+Green should blend into bright gold/yellow, got ${redGreen}`);
+
+  const blueGreen = blendLineColors([1, 2], true);
+  const [bgR, bgG, bgB] = parseRgb(blueGreen);
+  assert.ok(bgG >= 210 && bgB >= 230 && bgR < 100, `Blue+Green should blend into vivid cyan, got ${blueGreen}`);
+
+  // All 3-line and energized blends remain luminous (peak channel >= 240)
+  const triple = blendLineColors([0, 1, 2], true);
+  assert.equal(Math.max(...parseRgb(triple)), 255);
+  const energizedPair = blendLineColors([0, 1], false);
+  assert.ok(Math.max(...parseRgb(energizedPair)) >= 240);
+
+  // When all trains are solved, activePairOwnerMap should strictly match solvedPairOwnerMap
+  const board = generateLevel({ levelNumber: 4, gridSize: 10, trainCount: 3 });
+  for (let y = 0; y < board.rows; y += 1) {
+    for (let x = 0; x < board.cols; x += 1) {
+      const t = board.grid[y][x];
+      if (t && t.solutionRotation !== undefined) t.rotation = t.solutionRotation;
+    }
+  }
+  const ev = evaluateBoard(board);
+  assert.equal(ev.isSolved, true);
+  assert.equal(ev.activePairOwnerMap.size, ev.solvedPairOwnerMap.size);
+  for (const [pk, owners] of ev.activePairOwnerMap.entries()) {
+    assert.deepEqual(Array.from(owners).sort(), Array.from(ev.solvedPairOwnerMap.get(pk)).sort());
+  }
 });
