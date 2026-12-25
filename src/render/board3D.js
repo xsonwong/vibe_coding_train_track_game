@@ -57,6 +57,55 @@ function createArcBarGeometry(cx, cz, radius, width, height, startA, endA, segme
 }
 
 /**
+ * Build an organic sloped faceted mountain ridge prism running along the X axis
+ * (wide grounded base -> angled cliff shoulders -> natural peaked ridge crest)
+ * so contiguous mountain tunnels read as natural Alpine peaks rather than boxy blocks.
+ */
+function createMountainRidgePrismGeometry(lengthX, baseZ, shoulderZ, shoulderY, ridgeY) {
+  const hx = lengthX / 2;
+  const bz = baseZ / 2;
+  const sz = shoulderZ / 2;
+  // Cross-section profile (CCW in YZ looking from +X):
+  // 0: (-bz, 0), 1: (-sz, shoulderY), 2: (0, ridgeY), 3: (sz, shoulderY), 4: (bz, 0)
+  const profile = [
+    [-bz, 0],
+    [-sz, shoulderY],
+    [0, ridgeY],
+    [sz, shoulderY],
+    [bz, 0],
+  ];
+  const positions = [];
+  const pushTri = (a, b, c) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  };
+  // Sloped North & South mountain faces along X (outward CCW normals)
+  for (let i = 0; i < profile.length - 1; i += 1) {
+    const [z0, y0] = profile[i];
+    const [z1, y1] = profile[i + 1];
+    const pL0 = [-hx, y0, z0];
+    const pL1 = [-hx, y1, z1];
+    const pR0 = [hx, y0, z0];
+    const pR1 = [hx, y1, z1];
+    pushTri(pL0, pR1, pR0);
+    pushTri(pL0, pL1, pR1);
+  }
+  // End caps at -hx and +hx (fan from base center)
+  const cL = [-hx, 0, 0];
+  const cR = [hx, 0, 0];
+  for (let i = 0; i < profile.length - 1; i += 1) {
+    const [z0, y0] = profile[i];
+    const [z1, y1] = profile[i + 1];
+    pushTri(cL, [-hx, y1, z1], [-hx, y0, z0]);
+    pushTri(cR, [hx, y0, z0], [hx, y1, z1]);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
  * Create a high-contrast checkered 3D finish flag texture bordered by the station's line color & gold.
  */
 function create3DFlagTexture(accentHex) {
@@ -156,18 +205,21 @@ export class Board3DRenderer {
       giftRibbonB: new THREE.BoxGeometry(0.056, 0.205, 0.236),
       giftBow: new THREE.SphereGeometry(0.05, 7, 7),
       giftHalo: new THREE.RingGeometry(0.115, 0.17, 18),
-      // Paired 3D Mountain Tunnel Portal
-      tunnelPad: new THREE.BoxGeometry(0.94, 0.08, 0.94),
-      tunnelRockBlock: new THREE.BoxGeometry(0.76, 0.36, 0.54),
-      tunnelPeakMain: new THREE.ConeGeometry(0.46, 0.72, 7),
-      tunnelPeakSide: new THREE.ConeGeometry(0.3, 0.5, 6),
-      tunnelPeakCap: new THREE.ConeGeometry(0.18, 0.26, 7),
-      tunnelPier: new THREE.BoxGeometry(0.12, 0.3, 0.14),
-      tunnelLintel: new THREE.BoxGeometry(0.54, 0.095, 0.16),
-      tunnelArchRim: new THREE.TorusGeometry(0.19, 0.044, 8, 16, Math.PI),
-      tunnelCrestBar: new THREE.BoxGeometry(0.46, 0.085, 0.13),
-      tunnelCaveDark: new THREE.BoxGeometry(0.34, 0.27, 0.44),
-      tunnelBeaconStrip: new THREE.BoxGeometry(0.44, 0.024, 0.075),
+      // Realistic Contiguous 3D Mountain Tunnel & Sculpted Faceted Alpine Ridge
+      tunnelPad: new THREE.BoxGeometry(0.96, 0.08, 0.96),
+      tunnelPortalPrism: createMountainRidgePrismGeometry(0.84, 0.98, 0.54, 0.44, 0.64),
+      tunnelRidgePrism: createMountainRidgePrismGeometry(1.26, 1.0, 0.56, 0.48, 0.72),
+      tunnelRidgeSnow: createMountainRidgePrismGeometry(1.1, 0.36, 0.22, 0.11, 0.18),
+      tunnelPeakMain: new THREE.ConeGeometry(0.48, 0.76, 7),
+      tunnelPeakSide: new THREE.ConeGeometry(0.35, 0.56, 6),
+      tunnelPeakCap: new THREE.ConeGeometry(0.22, 0.3, 7),
+      tunnelPier: new THREE.BoxGeometry(0.14, 0.34, 0.18),
+      tunnelWingWall: new THREE.BoxGeometry(0.1, 0.24, 0.24),
+      tunnelLintel: new THREE.BoxGeometry(0.58, 0.11, 0.2),
+      tunnelCoping: new THREE.BoxGeometry(0.62, 0.055, 0.23),
+      tunnelKeystone: new THREE.BoxGeometry(0.14, 0.13, 0.22),
+      tunnelLantern: new THREE.SphereGeometry(0.052, 8, 8),
+      tunnelCaveDark: new THREE.BoxGeometry(0.36, 0.3, 0.56),
       // DISTINCT START HOUSE DEPOT (Pitched-Roof Train House + Chimney + Warm Windows + Signal Gantry)
       startPad: new THREE.BoxGeometry(0.94, 0.08, 0.94),
       startWall: new THREE.BoxGeometry(0.56, 0.24, 0.54),
@@ -757,17 +809,14 @@ export class Board3DRenderer {
   }
 
   /**
-   * PAIRED 3D MOUNTAIN TUNNEL PORTAL (`TILE_TYPE.TUNNEL`):
-   * Craggy themed mountain massif + dark cave mouth + stone archway + bright pair-colored keystone
-   * and ground beacon bar so matched tunnel pairs read instantly from overtop camera.
-   * Mouth strictly faces EAST, WEST, or SOUTH (never NORTH).
+   * REALISTIC 3D MOUNTAIN RAILWAY TUNNEL MOUTH (`TILE_TYPE.TUNNEL`):
+   * Classic stone-masonry portal with angled retaining wing walls, keystone & tiny signal lantern,
+   * deep dark tunnel bore, and a wide rocky mountain slope extending seamlessly into the adjacent
+   * `tunnel_ridge` mountain cells so the entire tunnel reads as ONE physical mountain massif.
+   * Mouths strictly face EAST or WEST (never NORTH).
    */
   _addTunnelPortal3D(tileGroup, tile, entry) {
     const dir = tile.entryDir;
-    const pairId = (tile.tunnelPairId ?? 0) % TUNNEL_PAIR_COLORS.length;
-    const pairCfg = TUNNEL_PAIR_COLORS[pairId];
-    const pairMat = this.tunnelPairMats[pairId];
-    const pairRimMat = this.tunnelPairRimMats[pairId];
 
     const pad = new THREE.Mesh(this.geo.tunnelPad, this.materials.plinthBase);
     pad.position.y = 0.06;
@@ -788,66 +837,93 @@ export class Board3DRenderer {
         : themeId === 'usa'
           ? this.materials.sunflowerGold
           : this.materials.oakGreen;
+    const treeMat =
+      themeId === 'japan' || themeId === 'hk'
+        ? this.materials.sakuraLeaf
+        : themeId === 'switzerland'
+          ? this.materials.pineGreen
+          : this.materials.oakGreen;
 
-    // Solid mountain rock massif behind & enclosing the tunnel mouth (local +Z is back, -Z is mouth)
-    const rockBase = new THREE.Mesh(this.geo.tunnelRockBlock, rockMat);
-    rockBase.position.set(0, 0.28, 0.13);
-    rockBase.castShadow = true;
-    rockBase.receiveShadow = true;
-    tunnelGroup.add(rockBase);
+    // Seamless sloped mountain ridge extending backward (+Z = +0.62) into the adjacent tunnel_ridge cell
+    const slopePrism = new THREE.Mesh(this.geo.tunnelPortalPrism, rockMat);
+    slopePrism.rotation.y = Math.PI / 2;
+    slopePrism.position.set(0, 0.06, 0.22);
+    slopePrism.castShadow = true;
+    slopePrism.receiveShadow = true;
+    tunnelGroup.add(slopePrism);
 
-    const mainPeak = new THREE.Mesh(this.geo.tunnelPeakMain, rockMat);
-    mainPeak.position.set(0, 0.52, 0.15);
-    mainPeak.rotation.y = 0.4;
-    mainPeak.castShadow = true;
-    mainPeak.receiveShadow = true;
-    tunnelGroup.add(mainPeak);
+    const shoulderPeak = new THREE.Mesh(this.geo.tunnelPeakSide, rockMat);
+    shoulderPeak.position.set(0, 0.62, 0.28);
+    shoulderPeak.scale.set(1.1, 1.05, 1.15);
+    shoulderPeak.rotation.y = 0.35;
+    shoulderPeak.castShadow = true;
+    tunnelGroup.add(shoulderPeak);
 
-    const summitCap = new THREE.Mesh(this.geo.tunnelPeakCap, summitMat);
-    summitCap.position.set(0, 0.76, 0.15);
-    summitCap.rotation.y = 0.4;
-    tunnelGroup.add(summitCap);
+    const shoulderCap = new THREE.Mesh(this.geo.tunnelPeakCap, summitMat);
+    shoulderCap.position.set(0, 0.82, 0.28);
+    shoulderCap.scale.setScalar(0.92);
+    shoulderCap.rotation.y = 0.35;
+    tunnelGroup.add(shoulderCap);
 
-    const leftPeak = new THREE.Mesh(this.geo.tunnelPeakSide, rockMat);
-    leftPeak.position.set(-0.24, 0.38, 0.08);
-    leftPeak.castShadow = true;
-    tunnelGroup.add(leftPeak);
+    // Side rocky outcrops flanking the portal
+    const flankL = new THREE.Mesh(this.geo.tunnelPeakSide, rockMat);
+    flankL.position.set(-0.34, 0.32, 0.14);
+    flankL.scale.set(0.75, 0.72, 0.85);
+    flankL.castShadow = true;
+    const flankR = new THREE.Mesh(this.geo.tunnelPeakSide, rockMat);
+    flankR.position.set(0.34, 0.32, 0.14);
+    flankR.scale.set(0.75, 0.72, 0.85);
+    flankR.castShadow = true;
+    tunnelGroup.add(flankL, flankR);
 
-    const rightPeak = new THREE.Mesh(this.geo.tunnelPeakSide, rockMat);
-    rightPeak.position.set(0.24, 0.36, 0.12);
-    rightPeak.castShadow = true;
-    tunnelGroup.add(rightPeak);
+    // Miniature hillside shrubs/pines perched on the mountain shoulder above the portal
+    const bushL = new THREE.Mesh(this.geo.canopy, treeMat);
+    bushL.position.set(-0.28, 0.48, 0.16);
+    bushL.scale.setScalar(0.56);
+    const bushR = new THREE.Mesh(this.geo.canopy, treeMat);
+    bushR.position.set(0.28, 0.5, 0.22);
+    bushR.scale.setScalar(0.52);
+    tunnelGroup.add(bushL, bushR);
 
-    // Deep dark cave interior tucked behind the stone arch
+    // Deep dark tunnel bore tucked inside the stone masonry arch
     const cave = new THREE.Mesh(this.geo.tunnelCaveDark, this.materials.portalDark);
-    cave.position.set(0, 0.24, -0.09);
+    cave.position.set(0, 0.24, -0.05);
     tunnelGroup.add(cave);
 
-    // Stone masonry tunnel portal framing the opening at z = -0.32
+    // Classic railway dressed-stone portal piers, angled retaining wing walls, cornice & keystone
     const pierL = new THREE.Mesh(this.geo.tunnelPier, this.materials.stoneLight);
-    pierL.position.set(-0.21, 0.25, -0.31);
+    pierL.position.set(-0.22, 0.25, -0.32);
     pierL.castShadow = true;
     const pierR = new THREE.Mesh(this.geo.tunnelPier, this.materials.stoneLight);
-    pierR.position.set(0.21, 0.25, -0.31);
+    pierR.position.set(0.22, 0.25, -0.32);
     pierR.castShadow = true;
+
+    const wingL = new THREE.Mesh(this.geo.tunnelWingWall, this.materials.stoneDark);
+    wingL.position.set(-0.33, 0.2, -0.36);
+    wingL.rotation.y = 0.42;
+    wingL.castShadow = true;
+    const wingR = new THREE.Mesh(this.geo.tunnelWingWall, this.materials.stoneDark);
+    wingR.position.set(0.33, 0.2, -0.36);
+    wingR.rotation.y = -0.42;
+    wingR.castShadow = true;
+
     const lintel = new THREE.Mesh(this.geo.tunnelLintel, this.materials.stoneLight);
-    lintel.position.set(0, 0.4, -0.31);
+    lintel.position.set(0, 0.42, -0.32);
     lintel.castShadow = true;
-    tunnelGroup.add(pierL, pierR, lintel);
 
-    // Pair-identifying luminous arch rim + top crest bar + mouth threshold beacon (bold from overtop!)
-    const archRim = new THREE.Mesh(this.geo.tunnelArchRim, pairRimMat);
-    archRim.position.set(0, 0.22, -0.375);
-    tunnelGroup.add(archRim);
+    const coping = new THREE.Mesh(this.geo.tunnelCoping, this.materials.stoneDark);
+    coping.position.set(0, 0.495, -0.32);
+    coping.castShadow = true;
 
-    const crestBar = new THREE.Mesh(this.geo.tunnelCrestBar, pairMat);
-    crestBar.position.set(0, 0.465, -0.31);
-    tunnelGroup.add(crestBar);
+    const keystone = new THREE.Mesh(this.geo.tunnelKeystone, this.materials.stoneDark);
+    keystone.position.set(0, 0.43, -0.34);
 
-    const beaconStrip = new THREE.Mesh(this.geo.tunnelBeaconStrip, pairMat);
-    beaconStrip.position.set(0, 0.135, -0.43);
-    tunnelGroup.add(beaconStrip);
+    // Classic tiny railway portal lantern mounted at the keystone (lights up in route color when connected)
+    const lantern = new THREE.Mesh(this.geo.tunnelLantern, this.materials.switchLampOff);
+    lantern.position.set(0, 0.47, -0.42);
+    entry.tunnelLanternMesh = lantern;
 
+    tunnelGroup.add(pierL, pierR, wingL, wingR, lintel, coping, keystone, lantern);
     tileGroup.add(tunnelGroup);
 
     entry.interactiveGroup = tunnelGroup;
@@ -855,7 +931,7 @@ export class Board3DRenderer {
     entry.interactiveBaseRotY = tunnelGroup.rotation.y;
     entry.pokeMeta = {
       kind: 'tunnel',
-      burstColor: pairCfg.glowHex,
+      burstColor: themeId === 'usa' ? '#fdba74' : '#e2e8f0',
     };
   }
 
@@ -1330,6 +1406,80 @@ export class Board3DRenderer {
         this.animatedProps.push({ kind: 'bob', mesh: boat, baseY: 0 });
         break;
       }
+      case 'tunnel_ridge': {
+        const themeId = this.currentBoard?.theme?.id || 'japan';
+        const rockMat = themeId === 'usa' ? this.materials.mesaRed : this.materials.mountainRock;
+        const summitMat =
+          themeId === 'switzerland' || themeId === 'japan'
+            ? this.materials.snowWhite
+            : themeId === 'usa'
+              ? this.materials.sunflowerGold
+              : this.materials.oakGreen;
+        const treeMat =
+          themeId === 'japan' || themeId === 'hk'
+            ? this.materials.sakuraLeaf
+            : themeId === 'switzerland'
+              ? this.materials.pineGreen
+              : this.materials.oakGreen;
+        burstColor = themeId === 'usa' ? '#fdba74' : themeId === 'switzerland' ? '#ffffff' : '#86efac';
+
+        // Continuous sloped Alpine mountain ridge overlapping +0.13 past both East & West cell edges
+        const ridgePrism = new THREE.Mesh(this.geo.tunnelRidgePrism, rockMat);
+        ridgePrism.position.set(0, 0, 0);
+        ridgePrism.castShadow = true;
+        ridgePrism.receiveShadow = true;
+        g.add(ridgePrism);
+
+        const ridgeCap = new THREE.Mesh(this.geo.tunnelRidgeSnow, summitMat);
+        ridgeCap.position.set(0, 0.56, 0);
+        g.add(ridgeCap);
+
+        // Tall staggered mountain summit peaks with country-matched snow/meadow/canyon cap
+        const peakOffset = (gx % 2 === 0 ? -0.14 : 0.14);
+        const mainPeak = new THREE.Mesh(this.geo.tunnelPeakMain, rockMat);
+        mainPeak.position.set(peakOffset, 0.64, -0.02);
+        mainPeak.scale.set(1.22, 1.18, 1.08);
+        mainPeak.rotation.y = rotY;
+        mainPeak.castShadow = true;
+        mainPeak.receiveShadow = true;
+        g.add(mainPeak);
+
+        const mainCap = new THREE.Mesh(this.geo.tunnelPeakCap, summitMat);
+        mainCap.position.set(peakOffset, 0.94, -0.02);
+        mainCap.scale.set(1.18, 1.14, 1.08);
+        mainCap.rotation.y = rotY;
+        g.add(mainCap);
+
+        const secPeak = new THREE.Mesh(this.geo.tunnelPeakSide, rockMat);
+        secPeak.position.set(-peakOffset * 1.65, 0.54, 0.08);
+        secPeak.scale.set(1.18, 1.0, 1.08);
+        secPeak.rotation.y = rotY + 1.1;
+        secPeak.castShadow = true;
+        g.add(secPeak);
+
+        const secCap = new THREE.Mesh(this.geo.tunnelPeakCap, summitMat);
+        secCap.position.set(-peakOffset * 1.65, 0.76, 0.08);
+        secCap.scale.set(0.88, 0.86, 0.88);
+        secCap.rotation.y = rotY + 1.1;
+        g.add(secCap);
+
+        // Miniature hillside trees perched along the sunlit South slope of the mountain ridge
+        for (const [tx, ty, tz, ts] of [
+          [-0.34, 0.36, 0.3, 0.66],
+          [0.06, 0.42, 0.31, 0.58],
+          [0.36, 0.34, 0.27, 0.68],
+        ]) {
+          const foliage = new THREE.Mesh(
+            themeId === 'switzerland' ? this.geo.pineHigh : this.geo.canopy,
+            treeMat
+          );
+          foliage.position.set(tx, ty, tz);
+          foliage.scale.setScalar(ts);
+          foliage.castShadow = true;
+          g.add(foliage);
+        }
+        break;
+      }
       case 'green_hill':
       case 'sheep':
       default: {
@@ -1392,7 +1542,7 @@ export class Board3DRenderer {
       style = 'rustle';
     } else if (kind === 'junk_boat') {
       style = 'rock';
-    } else if (kind === 'tunnel') {
+    } else if (kind === 'tunnel' || kind === 'tunnel_ridge') {
       style = 'rumble';
     }
 
@@ -1564,13 +1714,18 @@ export class Board3DRenderer {
         const solvedOwners = evalResult.solvedTunnelOwnerMap?.get(pairId);
         if (solvedOwners && solvedOwners.size > 0) {
           const owners = activeOwners && activeOwners.size > 0 ? activeOwners : solvedOwners;
+          const mat = this._getRouteMaterial(owners, true);
           entry.tunnelGlowMesh.visible = true;
-          entry.tunnelGlowMesh.material = this._getRouteMaterial(owners, true);
+          entry.tunnelGlowMesh.material = mat;
+          if (entry.tunnelLanternMesh) entry.tunnelLanternMesh.material = mat;
         } else if (activeOwners && activeOwners.size > 0) {
+          const mat = this._getRouteMaterial(activeOwners, false);
           entry.tunnelGlowMesh.visible = true;
-          entry.tunnelGlowMesh.material = this._getRouteMaterial(activeOwners, false);
+          entry.tunnelGlowMesh.material = mat;
+          if (entry.tunnelLanternMesh) entry.tunnelLanternMesh.material = this._getRouteMaterial(activeOwners, true);
         } else {
           entry.tunnelGlowMesh.visible = false;
+          if (entry.tunnelLanternMesh) entry.tunnelLanternMesh.material = this.materials.switchLampOff;
         }
       }
 

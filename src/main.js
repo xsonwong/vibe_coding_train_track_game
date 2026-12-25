@@ -600,7 +600,7 @@ class WorldRail3DGame {
       return true;
     }
 
-    if (kind === 'tunnel') {
+    if (kind === 'tunnel' || kind === 'tunnel_ridge') {
       this.sound.playTunnelWhoosh();
       this.train3D.spawnToyBurst(res.worldX, res.worldZ, res.burstColor, 12);
       return true;

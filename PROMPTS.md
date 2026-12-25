@@ -233,3 +233,10 @@
 - **交付檔案**：`PLAN.md`、`PROMPTS.md`
 - **對應 Prompt**：
   > 你果個隧道唔得喎, 似portal 多過隧道, 唔得
+
+### Commit 32 — 重構為連貫 3–4 格一體式 3D 穿山山脈隧道、真實物理穿行距離與古典石砌拱門
+- **階段說明**：於 `src/core/generator.js` 重寫 `buildTunnelRoute()` 與 `generateLevel()`，將每組隧道改為同行連續 3–4 格的東西直穿一體式山脈（西洞口 `DIR.WEST` ＋ 中間 1–2 格連貫 `tunnel_ridge` 山脊 ＋ 東洞口 `DIR.EAST`，全程零縫隙且嚴格不朝北）；於 `src/core/solver.js` 的 `buildTrainSpline()` 改用精準物理歐氏距離計算山腹穿行長度（3 格隧道恰為 `2.0` 格、4 格隧道恰為 `3.0` 格），消除瞬間傳送感；於 `src/render/board3D.js` 新增自然斜坡刻面山脈棱柱幾何 `createMountainRidgePrismGeometry()`、重繪 `_addTunnelPortal3D()` 古典石砌拱門（石柱、斜角護土擋牆、過樑拱頂石與小巧路線發光信號燈，移除所有科幻霓虹光環），並於 `_addScenery3D()` 新增無縫重疊 `tunnel_ridge` 山脈山脊、積雪峰脊與山坡松樹；同步於 `src/main.js` 支援點擊／互動山脈山脊觸發山洞回音與震動、更新 `README.md` 並於 `tests/core.test.js` 加入 48 關全量連貫山脈斷言與精準地下距離測試（17/17 通過，並完成 3D 瀏覽器實機視覺驗收零錯誤）。
+- **交付檔案**：`src/core/generator.js`、`src/core/solver.js`、`src/render/board3D.js`、`src/main.js`、`README.md`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 你果個隧道唔得喎, 似portal 多過隧道, 唔得
+

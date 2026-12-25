@@ -742,7 +742,8 @@ export function buildTrainSpline(routeSteps, cellSize = 1) {
       if (nextStep && nextStep.isTunnelExit) {
         const exitCx = (nextStep.x + 0.5) * cellSize;
         const exitCy = (nextStep.y + 0.5) * cellSize;
-        const hiddenLen = cellSize * 1.45;
+        const physicalDist = Math.hypot(exitCx - cx, exitCy - cy);
+        const hiddenLen = Math.max(cellSize * 1.2, physicalDist);
         const exitAngle = Math.atan2(DIR_DY[nextStep.exitDir], DIR_DX[nextStep.exitDir]);
         segments.push({
           kind: 'tunnel_hidden',

@@ -186,6 +186,39 @@ test('generateLevel supports 1 to 5 trains up to 20x20, 100% solvable, and NEVER
         }
       }
 
+      // Strict check: every generated tunnel pair must form ONE contiguous straight East-West mountain range
+      const tunnelsByPair = new Map();
+      for (let y = 0; y < board.rows; y += 1) {
+        for (let x = 0; x < board.cols; x += 1) {
+          const tile = board.grid[y][x];
+          if (tile.type === TILE_TYPE.TUNNEL) {
+            if (!tunnelsByPair.has(tile.tunnelPairId)) tunnelsByPair.set(tile.tunnelPairId, []);
+            tunnelsByPair.get(tile.tunnelPairId).push(tile);
+          }
+        }
+      }
+      for (const [pairId, pairTiles] of tunnelsByPair.entries()) {
+        assert.equal(pairTiles.length, 2, `Tunnel pair ${pairId} must have exactly 2 mouths`);
+        const [left, right] = [...pairTiles].sort((a, b) => a.x - b.x);
+        assert.equal(left.y, right.y, `Tunnel pair ${pairId} mouths must be aligned on the same row`);
+        assert.equal(left.entryDir, DIR.WEST, `West tunnel mouth must open WEST`);
+        assert.equal(right.entryDir, DIR.EAST, `East tunnel mouth must open EAST`);
+        assert.ok(right.x - left.x >= 2, `Tunnel pair ${pairId} must span at least 1 mountain ridge cell`);
+        for (let rx = left.x + 1; rx < right.x; rx += 1) {
+          const ridgeTile = board.grid[left.y][rx];
+          assert.equal(
+            ridgeTile.type,
+            TILE_TYPE.SCENERY,
+            `Cell (${rx},${left.y}) between tunnel mouths must be solid mountain ridge`
+          );
+          assert.equal(
+            ridgeTile.sceneryKind,
+            'tunnel_ridge',
+            `Cell (${rx},${left.y}) between tunnel mouths must have sceneryKind='tunnel_ridge'`
+          );
+        }
+      }
+
       if (spec.mode === 'triple') assert.equal(board.trainCount, 3);
       if (spec.mode === 'quad') assert.equal(board.trainCount, 4);
       if (spec.mode === 'mega20') {
@@ -685,42 +718,42 @@ test('blendLineColors preserves single-line colors and vividly blends overlappin
   }
 });
 
-test('paired mountain tunnels support bidirectional BFS routing and underground spline hiding', () => {
-  // Layout:
-  // Row 0: START(0,0,E) -> STRAIGHT(1,0,EW) -> TUNNEL_A(2,0,mouth=W, pair=0) | SCENERY(3,0)
-  // Row 1: SCENERY(0,1) | TUNNEL_B(1,1,mouth=E, pair=0) -> STRAIGHT(2,1,EW) -> END(3,1,W)
-  const makeGrid = (mouthA) => [
+test('contiguous mountain tunnels support bidirectional BFS routing and exact physical underground spline length', () => {
+  // Single-row contiguous 3-cell mountain range:
+  // START(0,0,E) -> STRAIGHT(1,0) -> TUNNEL_W(2,0,W) == tunnel_ridge(3,0) == TUNNEL_E(4,0,E) -> STRAIGHT(5,0) -> END(6,0,W)
+  const makeGrid = (mouthW) => [
     [
       createTile({ x: 0, y: 0, type: TILE_TYPE.START, locked: true, exitDir: DIR.EAST, trainIndex: 0 }),
       createTile({ x: 1, y: 0, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
-      createTile({ x: 2, y: 0, type: TILE_TYPE.TUNNEL, locked: true, entryDir: mouthA, tunnelPairId: 0 }),
-      createTile({ x: 3, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
-    ],
-    [
-      createTile({ x: 0, y: 1, type: TILE_TYPE.SCENERY, locked: true }),
-      createTile({ x: 1, y: 1, type: TILE_TYPE.TUNNEL, locked: true, entryDir: DIR.EAST, tunnelPairId: 0 }),
-      createTile({ x: 2, y: 1, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
-      createTile({ x: 3, y: 1, type: TILE_TYPE.END, locked: true, entryDir: DIR.WEST, trainIndex: 0 }),
+      createTile({ x: 2, y: 0, type: TILE_TYPE.TUNNEL, locked: true, entryDir: mouthW, tunnelPairId: 0 }),
+      createTile({ x: 3, y: 0, type: TILE_TYPE.SCENERY, locked: true, sceneryKind: 'tunnel_ridge', tunnelPairId: 0 }),
+      createTile({ x: 4, y: 0, type: TILE_TYPE.TUNNEL, locked: true, entryDir: DIR.EAST, tunnelPairId: 0 }),
+      createTile({ x: 5, y: 0, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
+      createTile({ x: 6, y: 0, type: TILE_TYPE.END, locked: true, entryDir: DIR.WEST, trainIndex: 0 }),
     ],
   ];
 
-  // Entering rocky side of Tunnel A (mouth faces SOUTH instead of WEST) must NOT pass
-  const blockedEv = evaluateBoard({ cols: 4, rows: 2, grid: makeGrid(DIR.SOUTH) });
+  // Entering rocky side of Tunnel W (mouth faces SOUTH instead of WEST) must NOT pass
+  const blockedEv = evaluateBoard({ cols: 7, rows: 1, grid: makeGrid(DIR.SOUTH) });
   assert.equal(blockedEv.isSolved, false);
 
-  // Entering Tunnel A mouth (WEST) teleports underground to Tunnel B (exits EAST) -> END
-  const solvedEv = evaluateBoard({ cols: 4, rows: 2, grid: makeGrid(DIR.WEST) });
+  // Entering Tunnel W mouth (WEST) travels straight through the mountain ridge to Tunnel E (EAST) -> END
+  const solvedEv = evaluateBoard({ cols: 7, rows: 1, grid: makeGrid(DIR.WEST) });
   assert.equal(solvedEv.isSolved, true);
   assert.ok(solvedEv.activeTunnelOwnerMap.get(0)?.has(0));
 
   const steps = solvedEv.trains[0].routeSteps;
   assert.ok(steps.some((s) => s.isTunnelEnter && s.x === 2 && s.y === 0));
-  assert.ok(steps.some((s) => s.isTunnelExit && s.x === 1 && s.y === 1));
+  assert.ok(steps.some((s) => s.isTunnelExit && s.x === 4 && s.y === 0));
 
-  // Verify spline contains hidden underground segment for car-by-car tunnel disappearance
+  // Verify spline hidden underground segment matches exact physical distance (2.0 cells from x=2.5 to x=4.5)
   const spline = buildTrainSpline(steps, 1);
   const hiddenSeg = spline.segments.find((seg) => seg.kind === 'tunnel_hidden');
-  assert.ok(hiddenSeg && hiddenSeg.hidden === true && hiddenSeg.length >= 1.0);
+  assert.ok(hiddenSeg && hiddenSeg.hidden === true);
+  assert.ok(
+    Math.abs(hiddenSeg.length - 2.0) < 1e-6,
+    `Expected exact physical underground length 2.0, got ${hiddenSeg.length}`
+  );
   const midHidden = spline.sampleAtDistance(hiddenSeg.startDist + hiddenSeg.length * 0.5);
   assert.equal(midHidden.hidden, true);
   const beforeHidden = spline.sampleAtDistance(Math.max(0, hiddenSeg.startDist - 0.2));
@@ -728,23 +761,20 @@ test('paired mountain tunnels support bidirectional BFS routing and underground 
   assert.equal(beforeHidden.hidden, false);
   assert.equal(afterHidden.hidden, false);
 
-  // Bidirectional check: START at (3,1) going WEST -> Tunnel B -> underground -> Tunnel A -> END at (0,0)
+  // Bidirectional check: START at (6,0) going WEST -> Tunnel E -> ridge -> Tunnel W -> END at (0,0)
   const reverseGrid = [
     [
       createTile({ x: 0, y: 0, type: TILE_TYPE.END, locked: true, entryDir: DIR.EAST, trainIndex: 0 }),
       createTile({ x: 1, y: 0, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
       createTile({ x: 2, y: 0, type: TILE_TYPE.TUNNEL, locked: true, entryDir: DIR.WEST, tunnelPairId: 0 }),
-      createTile({ x: 3, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
-    ],
-    [
-      createTile({ x: 0, y: 1, type: TILE_TYPE.SCENERY, locked: true }),
-      createTile({ x: 1, y: 1, type: TILE_TYPE.TUNNEL, locked: true, entryDir: DIR.EAST, tunnelPairId: 0 }),
-      createTile({ x: 2, y: 1, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
-      createTile({ x: 3, y: 1, type: TILE_TYPE.START, locked: true, exitDir: DIR.WEST, trainIndex: 0 }),
+      createTile({ x: 3, y: 0, type: TILE_TYPE.SCENERY, locked: true, sceneryKind: 'tunnel_ridge', tunnelPairId: 0 }),
+      createTile({ x: 4, y: 0, type: TILE_TYPE.TUNNEL, locked: true, entryDir: DIR.EAST, tunnelPairId: 0 }),
+      createTile({ x: 5, y: 0, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
+      createTile({ x: 6, y: 0, type: TILE_TYPE.START, locked: true, exitDir: DIR.WEST, trainIndex: 0 }),
     ],
   ];
-  const revEv = evaluateBoard({ cols: 4, rows: 2, grid: reverseGrid });
-  assert.equal(revEv.isSolved, true, 'Tunnels must work bidirectionally (B -> A as well as A -> B)');
+  const revEv = evaluateBoard({ cols: 7, rows: 1, grid: reverseGrid });
+  assert.equal(revEv.isSolved, true, 'Contiguous mountain tunnels must work bidirectionally (East -> West as well)');
 });
 
 test('optional bonus gifts never block completion, reward detours, and award 1-3 stars cleanly', () => {

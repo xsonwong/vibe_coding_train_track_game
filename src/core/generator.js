@@ -442,145 +442,154 @@ function buildScenicRoute(cols, rows, start, end, stationSet, existingTracks, rn
   return direct || [start, end];
 }
 
+/**
+ * Build a true physical contiguous straight East-West mountain tunnel:
+ *   [Portal W (entryDir=WEST)] == [1..2 solid tunnel_ridge mountain cells] == [Portal E (entryDir=EAST)]
+ * Both mouths align horizontally on the same row and strictly face WEST/EAST (never NORTH),
+ * with an uninterrupted solid 3D mountain massif bridging directly between them (zero "portal" teleport feel).
+ */
 function buildTunnelRoute(
   cols,
   rows,
   start,
   end,
   blockedSet,
-  blockedCoords,
   existingTracks,
+  existingTunnelRows,
   rng,
   tunnelPairId
 ) {
-  const minPortalSpan = Math.max(3, Math.floor(cols * 0.36));
-
-  const hasOpenNonNorthNeighbor = (x, y, extraBlockedKey = null) => {
-    for (const d of [DIR.EAST, DIR.WEST, DIR.SOUTH]) {
-      const nx = x + DIR_DX[d];
-      const ny = y + DIR_DY[d];
-      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
-      const nk = cellKey(nx, ny);
-      if (nk === extraBlockedKey || blockedSet.has(nk)) continue;
-      return true;
-    }
-    return false;
-  };
+  const spanOptions = cols >= 16 ? [4, 3] : cols >= 10 ? (rng() < 0.55 ? [4, 3] : [3, 4]) : [3];
 
   const candidates = [];
-  for (let y = 0; y < rows; y += 1) {
-    for (let x = 0; x < cols; x += 1) {
-      const k = cellKey(x, y);
-      if (blockedSet.has(k) || existingTracks.has(k)) continue;
-      if (blockedCoords.some((c) => Math.abs(c.x - x) + Math.abs(c.y - y) < 2)) continue;
-      if (!hasOpenNonNorthNeighbor(x, y)) continue;
-      candidates.push({ x, y });
+  for (const span of spanOptions) {
+    if (cols < span + 2) continue;
+    for (let y = 0; y < rows; y += 1) {
+      const rowPenalty = existingTunnelRows.some((ry) => Math.abs(ry - y) < 2) ? 10 : 0;
+      const edgePenalty = y === 0 || y === rows - 1 ? 3 : 0;
+      for (let x0 = 1; x0 <= cols - span - 1; x0 += 1) {
+        const approachWKey = cellKey(x0 - 1, y);
+        const approachEKey = cellKey(x0 + span, y);
+        if (blockedSet.has(approachWKey) || blockedSet.has(approachEKey)) continue;
+
+        let valid = true;
+        for (let dx = 0; dx < span; dx += 1) {
+          const k = cellKey(x0 + dx, y);
+          if (blockedSet.has(k) || existingTracks.has(k)) {
+            valid = false;
+            break;
+          }
+        }
+        if (!valid) continue;
+
+        // Prefer mountain placements naturally near the corridor between start and end
+        const midX = x0 + (span - 1) / 2;
+        const centerBias =
+          Math.abs(midX - (start.x + end.x) / 2) + Math.abs(y - (start.y + end.y) / 2);
+        candidates.push({
+          x0,
+          y,
+          span,
+          score: rowPenalty + edgePenalty + centerBias * 0.45 + rng() * 3.5,
+        });
+      }
     }
   }
-  if (candidates.length < 2) return null;
 
-  const shuffled = shuffle(candidates, rng);
-  const maxAttempts = Math.min(28, shuffled.length * 2);
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.score - b.score);
 
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const a = shuffled[attempt % shuffled.length];
-    const bIdx = randInt(rng, 0, shuffled.length - 1);
-    const b = shuffled[bIdx];
-    if (a.x === b.x && a.y === b.y) continue;
-    if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < minPortalSpan) continue;
+  const maxAttempts = Math.min(24, candidates.length);
+  const preferEast = start.x <= end.x;
 
-    // Order portals so Portal A lies naturally closer to START and Portal B closer to END
-    const distAB =
-      Math.abs(start.x - a.x) + Math.abs(start.y - a.y) + Math.abs(b.x - end.x) + Math.abs(b.y - end.y);
-    const distBA =
-      Math.abs(start.x - b.x) + Math.abs(start.y - b.y) + Math.abs(a.x - end.x) + Math.abs(a.y - end.y);
-    const portalA = distAB <= distBA ? a : b;
-    const portalB = distAB <= distBA ? b : a;
-    const keyA = cellKey(portalA.x, portalA.y);
-    const keyB = cellKey(portalB.x, portalB.y);
-
-    if (!hasOpenNonNorthNeighbor(portalA.x, portalA.y, keyB)) continue;
-    if (!hasOpenNonNorthNeighbor(portalB.x, portalB.y, keyA)) continue;
-
-    const forbidden1 = new Set(blockedSet);
-    forbidden1.add(keyB);
-    forbidden1.delete(keyA);
-
-    const leg1 = dijkstraSegment(
-      cols,
-      rows,
-      start,
-      portalA,
-      forbidden1,
-      new Set([cellKey(start.x, start.y)]),
-      existingTracks,
-      rng,
-      {
-        initialPrevDir: -1,
-        forbidStartNorth: true,
-        forbidEndNorth: true,
+  for (let i = 0; i < maxAttempts; i += 1) {
+    const { x0, y, span } = candidates[i];
+    const portalW = { x: x0, y };
+    const portalE = { x: x0 + span - 1, y };
+    const approachW = { x: x0 - 1, y };
+    const approachE = { x: x0 + span, y };
+    const ridgeCells = [];
+    const mountainKeys = new Set();
+    for (let dx = 0; dx < span; dx += 1) {
+      mountainKeys.add(cellKey(x0 + dx, y));
+      if (dx > 0 && dx < span - 1) {
+        ridgeCells.push({ x: x0 + dx, y, tunnelPairId });
       }
-    );
-    if (!leg1 || leg1.length < 3) continue;
-
-    const portalAEntryDir = directionBetween(
-      portalA.x,
-      portalA.y,
-      leg1[leg1.length - 2].x,
-      leg1[leg1.length - 2].y
-    );
-    if (portalAEntryDir < 0 || portalAEntryDir === DIR.NORTH) continue;
-
-    const forbidden2 = new Set(blockedSet);
-    forbidden2.add(keyA);
-    forbidden2.add(keyB);
-    forbidden2.delete(cellKey(end.x, end.y));
-
-    const leg1Used = new Set(leg1.map((c) => cellKey(c.x, c.y)));
-    const leg2 = dijkstraSegment(
-      cols,
-      rows,
-      portalB,
-      end,
-      forbidden2,
-      leg1Used,
-      existingTracks,
-      rng,
-      {
-        initialPrevDir: -1,
-        forbidStartNorth: true,
-        forbidEndNorth: true,
-      }
-    );
-    if (!leg2 || leg2.length < 3) continue;
-
-    const portalBEntryDir = directionBetween(portalB.x, portalB.y, leg2[1].x, leg2[1].y);
-    const endEnterDir = directionBetween(
-      end.x,
-      end.y,
-      leg2[leg2.length - 2].x,
-      leg2[leg2.length - 2].y
-    );
-    const startExitDir = directionBetween(leg1[0].x, leg1[0].y, leg1[1].x, leg1[1].y);
-    if (
-      startExitDir < 0 ||
-      startExitDir === DIR.NORTH ||
-      portalBEntryDir < 0 ||
-      portalBEntryDir === DIR.NORTH ||
-      endEnterDir < 0 ||
-      endEnterDir === DIR.NORTH
-    ) {
-      continue;
     }
 
-    return {
-      leg1,
-      leg2,
-      startExitDir,
-      endEnterDir,
-      portalA: { x: portalA.x, y: portalA.y, entryDir: portalAEntryDir, tunnelPairId },
-      portalB: { x: portalB.x, y: portalB.y, entryDir: portalBEntryDir, tunnelPairId },
-    };
+    for (const goEast of [preferEast, !preferEast]) {
+      const portalIn = goEast ? portalW : portalE;
+      const approachIn = goEast ? approachW : approachE;
+      const portalOut = goEast ? portalE : portalW;
+      const approachOut = goEast ? approachE : approachW;
+      const exitEnterDir = goEast ? DIR.WEST : DIR.EAST;
+
+      const forbidden1 = new Set(blockedSet);
+      for (const mk of mountainKeys) forbidden1.add(mk);
+
+      const leg1Core = dijkstraSegment(
+        cols,
+        rows,
+        start,
+        approachIn,
+        forbidden1,
+        new Set([cellKey(start.x, start.y)]),
+        existingTracks,
+        rng,
+        {
+          initialPrevDir: -1,
+          forbidStartNorth: true,
+          forbidEndNorth: false,
+        }
+      );
+      if (!leg1Core || leg1Core.length < 2) continue;
+
+      const leg1 = [...leg1Core, portalIn];
+      const startExitDir = directionBetween(leg1[0].x, leg1[0].y, leg1[1].x, leg1[1].y);
+      if (startExitDir < 0 || startExitDir === DIR.NORTH) continue;
+
+      const forbidden2 = new Set(blockedSet);
+      for (const mk of mountainKeys) forbidden2.add(mk);
+      forbidden2.delete(cellKey(end.x, end.y));
+
+      const leg1Used = new Set(leg1.map((c) => cellKey(c.x, c.y)));
+      const leg2Core = dijkstraSegment(
+        cols,
+        rows,
+        approachOut,
+        end,
+        forbidden2,
+        leg1Used,
+        existingTracks,
+        rng,
+        {
+          initialPrevDir: exitEnterDir,
+          forbidStartNorth: false,
+          forbidEndNorth: true,
+        }
+      );
+      if (!leg2Core || leg2Core.length < 2) continue;
+
+      const leg2 = [portalOut, ...leg2Core];
+      const endEnterDir = directionBetween(
+        end.x,
+        end.y,
+        leg2[leg2.length - 2].x,
+        leg2[leg2.length - 2].y
+      );
+      if (endEnterDir < 0 || endEnterDir === DIR.NORTH) continue;
+
+      return {
+        leg1,
+        leg2,
+        startExitDir,
+        endEnterDir,
+        row: y,
+        portalA: { x: portalW.x, y: portalW.y, entryDir: DIR.WEST, tunnelPairId },
+        portalB: { x: portalE.x, y: portalE.y, entryDir: DIR.EAST, tunnelPairId },
+        ridgeCells,
+      };
+    }
   }
 
   return null;
@@ -938,6 +947,8 @@ export function generateLevel({
   const trainSolutions = [];
   const allRouteCells = [];
   const tunnelPortals = [];
+  const tunnelRidgeCells = [];
+  const existingTunnelRows = [];
 
   const targetTunnelPairs = cols >= 14 && effectiveTrainCount >= 2 ? 2 : 1;
   let placedTunnelPairs = 0;
@@ -951,19 +962,26 @@ export function generateLevel({
         st.start,
         st.end,
         blockedSet,
-        blockedCoords,
         existingTracks,
+        existingTunnelRows,
         rng,
         placedTunnelPairs
       );
     }
 
     if (tunnelRoute) {
-      const { leg1, leg2, startExitDir, endEnterDir, portalA, portalB } = tunnelRoute;
+      const { leg1, leg2, startExitDir, endEnterDir, row, portalA, portalB, ridgeCells } =
+        tunnelRoute;
       tunnelPortals.push(portalA, portalB);
+      existingTunnelRows.push(row);
       blockedSet.add(cellKey(portalA.x, portalA.y));
       blockedSet.add(cellKey(portalB.x, portalB.y));
       blockedCoords.push({ x: portalA.x, y: portalA.y }, { x: portalB.x, y: portalB.y });
+      for (const rc of ridgeCells) {
+        tunnelRidgeCells.push(rc);
+        blockedSet.add(cellKey(rc.x, rc.y));
+        blockedCoords.push({ x: rc.x, y: rc.y });
+      }
       placedTunnelPairs += 1;
 
       for (const leg of [leg1, leg2]) {
@@ -1110,6 +1128,17 @@ export function generateLevel({
       entryDir: tp.entryDir,
       tunnelPairId: tp.tunnelPairId,
       onSolutionPath: true,
+    });
+  }
+
+  for (const rc of tunnelRidgeCells) {
+    grid[rc.y][rc.x] = createTile({
+      x: rc.x,
+      y: rc.y,
+      type: TILE_TYPE.SCENERY,
+      locked: true,
+      sceneryKind: 'tunnel_ridge',
+      tunnelPairId: rc.tunnelPairId,
     });
   }
 
