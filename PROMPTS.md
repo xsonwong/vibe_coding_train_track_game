@@ -215,3 +215,10 @@
 - **交付檔案**：`src/core/constants.js`、`src/data/themes.js`、`src/core/tiles.js`、`src/core/solver.js`、`src/core/generator.js`、`tests/core.test.js`、`PROMPTS.md`
 - **對應 Prompt**：
   > 1, 2, 3 都可以做
+
+### Commit 29 — 3D 晝夜點燈與探照燈光錐、穿山隧道、旋轉禮物盒及玩具箱互動動畫
+- **階段說明**：於 `src/render/scene3D.js` 實作日間／黃昏／夜景三段燈光氛圍與緩緩旋轉夜空星群；於 `src/render/train3D.js` 新增每架車頭立體 3D 探照燈光錐＋地面暖光斑、夜景車廂亮窗、逐節車廂鑽入山洞隱藏／捐出動畫、起點列車輕跳閃燈互動（電力車嚴格零煙霧）以及禮物星光／玩具箱粒子爆發；於 `src/render/board3D.js` 實作成對 3D 岩石穿山隧道（附配對亮色拱框與路線同色／混色發光口）、路軌角落旋轉 3D 各國特色禮物盒、夜景建築亮窗（小屋、五重塔、艾菲爾鐵塔、維港高樓）及 `pokeTile()` 全場景玩具箱彈跳／搖晃／風車加速／旗幟狂揮互動動畫。
+- **交付檔案**：`src/render/scene3D.js`、`src/render/train3D.js`、`src/render/board3D.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 1, 2, 3 都可以做
+

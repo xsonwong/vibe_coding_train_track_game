@@ -5,6 +5,7 @@ import {
   DIR_DY,
   TILE_TYPE,
   TRAIN_LINE_COLORS,
+  TUNNEL_PAIR_COLORS,
   blendLineColors,
 } from '../core/constants.js';
 import { isRotatableTrack } from '../core/tiles.js';
@@ -92,15 +93,19 @@ function create3DFlagTexture(accentHex) {
 
 /**
  * High-performance 3D board & diorama builder using shared geometries & material caches
- * supporting 20x20 boards, 5 distinct station-matched train lines, House START stations, and Flag END towers.
+ * supporting 20x20 boards, 5 distinct station-matched train lines, House START stations, Flag END towers,
+ * paired 3D mountain tunnels, spinning country-themed bonus gifts, night window lighting, and toybox pokes.
  */
 export class Board3DRenderer {
   constructor(boardGroup) {
     this.root = boardGroup;
     this.tileEntries = [];
+    this.entryByKey = new Map();
     this.animatedProps = [];
+    this.nightWindowMeshes = [];
     this.cursorMesh = null;
     this.currentBoard = null;
+    this.timeOfDay = 'day';
 
     this._initSharedGeometries();
     this.materials = {};
@@ -110,6 +115,8 @@ export class Board3DRenderer {
     this.lineBeaconMats = [];
     this.lineBeaconSolvedMats = [];
     this.lineFlagMats = [];
+    this.tunnelPairMats = [];
+    this.tunnelPairRimMats = [];
     this.blendedGlowCache = new Map();
   }
 
@@ -124,7 +131,7 @@ export class Board3DRenderer {
       straightSleeper: new THREE.BoxGeometry(0.32, 0.028, 0.06),
       straightRail: new THREE.BoxGeometry(0.042, 0.048, 1.0),
       straightGlow: new THREE.BoxGeometry(0.18, 0.022, 0.96),
-      // Stub track (center to North edge) for stations
+      // Stub track (center to North edge) for stations & tunnels
       stubBallast: new THREE.BoxGeometry(0.36, 0.035, 0.52),
       stubRail: new THREE.BoxGeometry(0.042, 0.048, 0.52),
       stubGlow: new THREE.BoxGeometry(0.18, 0.022, 0.5),
@@ -143,6 +150,24 @@ export class Board3DRenderer {
       // Waypoint marker
       wpBase: new THREE.CylinderGeometry(0.13, 0.16, 0.08, 8),
       wpGem: new THREE.OctahedronGeometry(0.1, 0),
+      // Optional Bonus Gift Box (spinning wrapped parcel)
+      giftCube: new THREE.BoxGeometry(0.22, 0.19, 0.22),
+      giftRibbonA: new THREE.BoxGeometry(0.236, 0.205, 0.056),
+      giftRibbonB: new THREE.BoxGeometry(0.056, 0.205, 0.236),
+      giftBow: new THREE.SphereGeometry(0.05, 7, 7),
+      giftHalo: new THREE.RingGeometry(0.115, 0.17, 18),
+      // Paired 3D Mountain Tunnel Portal
+      tunnelPad: new THREE.BoxGeometry(0.94, 0.08, 0.94),
+      tunnelRockBlock: new THREE.BoxGeometry(0.76, 0.36, 0.54),
+      tunnelPeakMain: new THREE.ConeGeometry(0.46, 0.72, 7),
+      tunnelPeakSide: new THREE.ConeGeometry(0.3, 0.5, 6),
+      tunnelPeakCap: new THREE.ConeGeometry(0.18, 0.26, 7),
+      tunnelPier: new THREE.BoxGeometry(0.12, 0.3, 0.14),
+      tunnelLintel: new THREE.BoxGeometry(0.54, 0.095, 0.16),
+      tunnelArchRim: new THREE.TorusGeometry(0.19, 0.044, 8, 16, Math.PI),
+      tunnelCrestBar: new THREE.BoxGeometry(0.46, 0.085, 0.13),
+      tunnelCaveDark: new THREE.BoxGeometry(0.34, 0.27, 0.44),
+      tunnelBeaconStrip: new THREE.BoxGeometry(0.44, 0.024, 0.075),
       // DISTINCT START HOUSE DEPOT (Pitched-Roof Train House + Chimney + Warm Windows + Signal Gantry)
       startPad: new THREE.BoxGeometry(0.94, 0.08, 0.94),
       startWall: new THREE.BoxGeometry(0.56, 0.24, 0.54),
@@ -165,6 +190,10 @@ export class Board3DRenderer {
       endFlagCloth: new THREE.PlaneGeometry(0.54, 0.34),
       beaconInner: new THREE.RingGeometry(0.35, 0.43, 24),
       beaconOuter: new THREE.RingGeometry(0.45, 0.52, 24),
+      // Night window bands for cottages & towers
+      cottageWinBand: new THREE.BoxGeometry(0.48, 0.095, 0.22),
+      towerWinBandA: new THREE.BoxGeometry(0.256, 0.065, 0.256),
+      towerWinBandB: new THREE.BoxGeometry(0.236, 0.055, 0.236),
       // Scenery primitives
       trunk: new THREE.CylinderGeometry(0.045, 0.065, 0.32, 6),
       pineLow: new THREE.ConeGeometry(0.24, 0.42, 7),
@@ -192,10 +221,13 @@ export class Board3DRenderer {
       m?.map?.dispose?.();
       m?.dispose?.();
     });
+    this.tunnelPairMats.forEach((m) => m?.dispose?.());
+    this.tunnelPairRimMats.forEach((m) => m?.dispose?.());
     this.blendedGlowCache.forEach((m) => m?.dispose?.());
     this.blendedGlowCache.clear();
 
     const p = theme.palette;
+    const giftMeta = theme.giftMeta || { boxHex: '#e11d48', ribbonHex: '#fde047' };
 
     this.lineAccentMats = TRAIN_LINE_COLORS.map(
       (c) => new THREE.MeshStandardMaterial({ color: c.hex, roughness: 0.42, metalness: 0.12 })
@@ -236,6 +268,19 @@ export class Board3DRenderer {
         new THREE.MeshBasicMaterial({
           map: create3DFlagTexture(c.hex),
           side: THREE.DoubleSide,
+        })
+    );
+    this.tunnelPairMats = TUNNEL_PAIR_COLORS.map(
+      (c) => new THREE.MeshBasicMaterial({ color: c.glowHex })
+    );
+    this.tunnelPairRimMats = TUNNEL_PAIR_COLORS.map(
+      (c) =>
+        new THREE.MeshStandardMaterial({
+          color: c.hex,
+          emissive: c.hex,
+          emissiveIntensity: 0.42,
+          roughness: 0.32,
+          metalness: 0.28,
         })
     );
 
@@ -280,9 +325,10 @@ export class Board3DRenderer {
       glowSolved: new THREE.MeshBasicMaterial({ color: '#34d399' }),
       stationWall: new THREE.MeshStandardMaterial({ color: p.stationWall, roughness: 0.7 }),
       stationWin: new THREE.MeshBasicMaterial({ color: '#ffe89c' }),
+      nightWin: new THREE.MeshBasicMaterial({ color: '#ffea8a' }),
       depotDark: new THREE.MeshStandardMaterial({ color: '#2b3440', roughness: 0.72, metalness: 0.2 }),
       depotMetal: new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.42, metalness: 0.5 }),
-      portalDark: new THREE.MeshBasicMaterial({ color: '#111827' }),
+      portalDark: new THREE.MeshBasicMaterial({ color: '#090d16' }),
       endPlazaGold: new THREE.MeshStandardMaterial({ color: '#e6d8bd', roughness: 0.62 }),
       spireDark: new THREE.MeshStandardMaterial({ color: '#253140', roughness: 0.5, metalness: 0.28 }),
       beaconSolved: new THREE.MeshBasicMaterial({
@@ -293,6 +339,33 @@ export class Board3DRenderer {
       }),
       goldStar: new THREE.MeshBasicMaterial({ color: '#fde047' }),
       goldStarSolved: new THREE.MeshBasicMaterial({ color: '#4ade80' }),
+      // Bonus Gift Box materials
+      giftBox: new THREE.MeshStandardMaterial({
+        color: giftMeta.boxHex,
+        emissive: giftMeta.boxHex,
+        emissiveIntensity: 0.22,
+        roughness: 0.34,
+        metalness: 0.14,
+      }),
+      giftRibbon: new THREE.MeshStandardMaterial({
+        color: giftMeta.ribbonHex,
+        emissive: giftMeta.ribbonHex,
+        emissiveIntensity: 0.35,
+        roughness: 0.26,
+        metalness: 0.3,
+      }),
+      giftHalo: new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78,
+      }),
+      giftHaloReady: new THREE.MeshBasicMaterial({
+        color: '#4ade80',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+      }),
       // Scenery materials
       woodTrunk: new THREE.MeshStandardMaterial({ color: '#593d2b', roughness: 0.9 }),
       sakuraLeaf: new THREE.MeshStandardMaterial({ color: '#e39cb2', roughness: 0.78 }),
@@ -320,12 +393,46 @@ export class Board3DRenderer {
     };
   }
 
+  setTimeOfDay(mode = 'day') {
+    this.timeOfDay = mode === 'sunset' || mode === 'night' ? mode : 'day';
+    const isNight = this.timeOfDay === 'night';
+    const isSunset = this.timeOfDay === 'sunset';
+    const showWarmWindows = isNight || isSunset;
+
+    for (const mesh of this.nightWindowMeshes) {
+      mesh.visible = showWarmWindows;
+    }
+
+    if (this.materials.stationWin) {
+      this.materials.stationWin.color.set(isNight ? '#fff099' : isSunset ? '#ffd86b' : '#ffe89c');
+    }
+    if (this.materials.nightWin) {
+      this.materials.nightWin.color.set(isNight ? '#ffef8a' : '#ffcf66');
+    }
+    if (this.materials.glassTower) {
+      this.materials.glassTower.emissive.set(isNight ? '#1e3a5f' : '#000000');
+      this.materials.glassTower.emissiveIntensity = isNight ? 0.5 : 0;
+    }
+    if (this.materials.glassTowerAlt) {
+      this.materials.glassTowerAlt.emissive.set(isNight ? '#24476e' : '#000000');
+      this.materials.glassTowerAlt.emissiveIntensity = isNight ? 0.48 : 0;
+    }
+    if (this.materials.giftBox) {
+      this.materials.giftBox.emissiveIntensity = isNight ? 0.45 : isSunset ? 0.3 : 0.22;
+    }
+    if (this.materials.giftRibbon) {
+      this.materials.giftRibbon.emissiveIntensity = isNight ? 0.65 : isSunset ? 0.45 : 0.35;
+    }
+  }
+
   clear() {
     while (this.root.children.length > 0) {
       this.root.remove(this.root.children[0]);
     }
     this.tileEntries = [];
+    this.entryByKey.clear();
     this.animatedProps = [];
+    this.nightWindowMeshes = [];
     this.cursorMesh = null;
   }
 
@@ -365,32 +472,50 @@ export class Board3DRenderer {
         const entry = {
           tile,
           tileGroup,
+          worldX: wx,
+          worldZ: wz,
           rotGroup: null,
           glowBranches: [],
           switchLamp: null,
           beaconRings: [],
           flagPivot: null,
+          flagBoostTimer: 0,
           waypointGem: null,
+          giftGroup: null,
+          giftBox: null,
+          giftHalo: null,
+          tunnelGlowMesh: null,
+          tunnelPairId: tile.tunnelPairId ?? null,
+          interactiveGroup: null,
+          interactiveBaseY: 0,
+          interactiveBaseRotY: 0,
+          windmillProp: null,
+          pokeMeta: null,
+          pokeAnim: null,
         };
 
         if (tile.type === TILE_TYPE.SCENERY) {
           if (tile.sceneryKind && tile.sceneryKind !== 'river_bank') {
-            this._addScenery3D(tileGroup, tile.sceneryKind, x, y);
+            this._addScenery3D(tileGroup, tile.sceneryKind, x, y, entry);
           }
         } else if (tile.type === TILE_TYPE.START) {
           this._addStartDepot3D(tileGroup, tile, entry);
         } else if (tile.type === TILE_TYPE.END) {
           this._addEndTerminal3D(tileGroup, tile, entry);
+        } else if (tile.type === TILE_TYPE.TUNNEL) {
+          this._addTunnelPortal3D(tileGroup, tile, entry);
         } else {
           this._addTrackTile3D(tileGroup, tile, entry);
         }
 
         this.root.add(tileGroup);
         this.tileEntries.push(entry);
+        this.entryByKey.set(`${x},${y}`, entry);
       }
     }
 
     this._buildCursor3D();
+    this.setTimeOfDay(this.timeOfDay);
   }
 
   _addStraightSegment(parent, glowBranches, basePorts, isBridge = false) {
@@ -556,9 +681,50 @@ export class Board3DRenderer {
       entry.waypointGem = gem;
       this.animatedProps.push({ kind: 'spin', mesh: gem, speed: 2.0 });
     }
+
+    if (tile.bonusGift) {
+      this._addBonusGift3D(tileGroup, tile, entry);
+    }
   }
 
-  _addTrackStub(tileGroup, dir, tIdx) {
+  _addBonusGift3D(tileGroup, tile, entry) {
+    // Positioned in the clear front-left trackside pocket so it never hides straight/curve/switch rails
+    const giftGroup = new THREE.Group();
+    giftGroup.position.set(-0.33, 0.145, 0.33);
+
+    const halo = new THREE.Mesh(this.geo.giftHalo, this.materials.giftHalo);
+    halo.rotation.x = -Math.PI / 2;
+    halo.position.y = 0.015;
+    giftGroup.add(halo);
+
+    const boxGroup = new THREE.Group();
+    boxGroup.position.y = 0.16;
+
+    const cube = new THREE.Mesh(this.geo.giftCube, this.materials.giftBox);
+    cube.castShadow = true;
+    boxGroup.add(cube);
+
+    const ribA = new THREE.Mesh(this.geo.giftRibbonA, this.materials.giftRibbon);
+    const ribB = new THREE.Mesh(this.geo.giftRibbonB, this.materials.giftRibbon);
+    boxGroup.add(ribA, ribB);
+
+    const bowL = new THREE.Mesh(this.geo.giftBow, this.materials.giftRibbon);
+    bowL.position.set(-0.045, 0.125, 0);
+    bowL.scale.set(1.1, 0.72, 0.85);
+    const bowR = new THREE.Mesh(this.geo.giftBow, this.materials.giftRibbon);
+    bowR.position.set(0.045, 0.125, 0);
+    bowR.scale.set(1.1, 0.72, 0.85);
+    boxGroup.add(bowL, bowR);
+
+    giftGroup.add(boxGroup);
+    tileGroup.add(giftGroup);
+
+    entry.giftGroup = giftGroup;
+    entry.giftBox = boxGroup;
+    entry.giftHalo = halo;
+  }
+
+  _addTrackStub(tileGroup, dir, tIdx, dynamicGlow = false) {
     const stubGroup = new THREE.Group();
     stubGroup.rotation.y = -dir * (Math.PI / 2);
 
@@ -584,8 +750,113 @@ export class Board3DRenderer {
       this.lineSolvedMats[tIdx % this.lineSolvedMats.length]
     );
     glow.position.set(0, 0.174, -0.25);
+    if (dynamicGlow) glow.visible = false;
     stubGroup.add(glow);
     tileGroup.add(stubGroup);
+    return glow;
+  }
+
+  /**
+   * PAIRED 3D MOUNTAIN TUNNEL PORTAL (`TILE_TYPE.TUNNEL`):
+   * Craggy themed mountain massif + dark cave mouth + stone archway + bright pair-colored keystone
+   * and ground beacon bar so matched tunnel pairs read instantly from overtop camera.
+   * Mouth strictly faces EAST, WEST, or SOUTH (never NORTH).
+   */
+  _addTunnelPortal3D(tileGroup, tile, entry) {
+    const dir = tile.entryDir;
+    const pairId = (tile.tunnelPairId ?? 0) % TUNNEL_PAIR_COLORS.length;
+    const pairCfg = TUNNEL_PAIR_COLORS[pairId];
+    const pairMat = this.tunnelPairMats[pairId];
+    const pairRimMat = this.tunnelPairRimMats[pairId];
+
+    const pad = new THREE.Mesh(this.geo.tunnelPad, this.materials.plinthBase);
+    pad.position.y = 0.06;
+    pad.receiveShadow = true;
+    tileGroup.add(pad);
+
+    const stubGlow = this._addTrackStub(tileGroup, dir, 0, true);
+    entry.tunnelGlowMesh = stubGlow;
+
+    const tunnelGroup = new THREE.Group();
+    tunnelGroup.rotation.y = -dir * (Math.PI / 2);
+
+    const themeId = this.currentBoard?.theme?.id || 'japan';
+    const rockMat = themeId === 'usa' ? this.materials.mesaRed : this.materials.mountainRock;
+    const summitMat =
+      themeId === 'switzerland' || themeId === 'japan'
+        ? this.materials.snowWhite
+        : themeId === 'usa'
+          ? this.materials.sunflowerGold
+          : this.materials.oakGreen;
+
+    // Solid mountain rock massif behind & enclosing the tunnel mouth (local +Z is back, -Z is mouth)
+    const rockBase = new THREE.Mesh(this.geo.tunnelRockBlock, rockMat);
+    rockBase.position.set(0, 0.28, 0.13);
+    rockBase.castShadow = true;
+    rockBase.receiveShadow = true;
+    tunnelGroup.add(rockBase);
+
+    const mainPeak = new THREE.Mesh(this.geo.tunnelPeakMain, rockMat);
+    mainPeak.position.set(0, 0.52, 0.15);
+    mainPeak.rotation.y = 0.4;
+    mainPeak.castShadow = true;
+    mainPeak.receiveShadow = true;
+    tunnelGroup.add(mainPeak);
+
+    const summitCap = new THREE.Mesh(this.geo.tunnelPeakCap, summitMat);
+    summitCap.position.set(0, 0.76, 0.15);
+    summitCap.rotation.y = 0.4;
+    tunnelGroup.add(summitCap);
+
+    const leftPeak = new THREE.Mesh(this.geo.tunnelPeakSide, rockMat);
+    leftPeak.position.set(-0.24, 0.38, 0.08);
+    leftPeak.castShadow = true;
+    tunnelGroup.add(leftPeak);
+
+    const rightPeak = new THREE.Mesh(this.geo.tunnelPeakSide, rockMat);
+    rightPeak.position.set(0.24, 0.36, 0.12);
+    rightPeak.castShadow = true;
+    tunnelGroup.add(rightPeak);
+
+    // Deep dark cave interior tucked behind the stone arch
+    const cave = new THREE.Mesh(this.geo.tunnelCaveDark, this.materials.portalDark);
+    cave.position.set(0, 0.24, -0.09);
+    tunnelGroup.add(cave);
+
+    // Stone masonry tunnel portal framing the opening at z = -0.32
+    const pierL = new THREE.Mesh(this.geo.tunnelPier, this.materials.stoneLight);
+    pierL.position.set(-0.21, 0.25, -0.31);
+    pierL.castShadow = true;
+    const pierR = new THREE.Mesh(this.geo.tunnelPier, this.materials.stoneLight);
+    pierR.position.set(0.21, 0.25, -0.31);
+    pierR.castShadow = true;
+    const lintel = new THREE.Mesh(this.geo.tunnelLintel, this.materials.stoneLight);
+    lintel.position.set(0, 0.4, -0.31);
+    lintel.castShadow = true;
+    tunnelGroup.add(pierL, pierR, lintel);
+
+    // Pair-identifying luminous arch rim + top crest bar + mouth threshold beacon (bold from overtop!)
+    const archRim = new THREE.Mesh(this.geo.tunnelArchRim, pairRimMat);
+    archRim.position.set(0, 0.22, -0.375);
+    tunnelGroup.add(archRim);
+
+    const crestBar = new THREE.Mesh(this.geo.tunnelCrestBar, pairMat);
+    crestBar.position.set(0, 0.465, -0.31);
+    tunnelGroup.add(crestBar);
+
+    const beaconStrip = new THREE.Mesh(this.geo.tunnelBeaconStrip, pairMat);
+    beaconStrip.position.set(0, 0.135, -0.43);
+    tunnelGroup.add(beaconStrip);
+
+    tileGroup.add(tunnelGroup);
+
+    entry.interactiveGroup = tunnelGroup;
+    entry.interactiveBaseY = 0;
+    entry.interactiveBaseRotY = tunnelGroup.rotation.y;
+    entry.pokeMeta = {
+      kind: 'tunnel',
+      burstColor: pairCfg.glowHex,
+    };
   }
 
   /**
@@ -658,6 +929,15 @@ export class Board3DRenderer {
     shedGroup.add(postL, postR, beam);
 
     tileGroup.add(shedGroup);
+
+    entry.interactiveGroup = shedGroup;
+    entry.interactiveBaseY = 0;
+    entry.interactiveBaseRotY = shedGroup.rotation.y;
+    entry.pokeMeta = {
+      kind: 'start_station',
+      trainIndex: tile.trainIndex ?? 0,
+      burstColor: TRAIN_LINE_COLORS[tIdx].solvedGlowHex,
+    };
   }
 
   /**
@@ -757,19 +1037,31 @@ export class Board3DRenderer {
     entry.flagPivot = flagPivot;
 
     tileGroup.add(bldg);
+
+    entry.interactiveGroup = bldg;
+    entry.interactiveBaseY = 0.12;
+    entry.interactiveBaseRotY = 0;
+    entry.pokeMeta = {
+      kind: 'end_flag',
+      trainIndex: tile.trainIndex ?? 0,
+      burstColor: '#fde047',
+    };
   }
 
-  _addScenery3D(tileGroup, kind, gx, gy) {
+  _addScenery3D(tileGroup, kind, gx, gy, entry) {
     const seed = ((gx * 73 + gy * 137) % 17) / 17;
     const rotY = seed * Math.PI * 2;
     const g = new THREE.Group();
     g.position.y = 0.06;
+
+    let burstColor = '#fde047';
 
     switch (kind) {
       case 'sakura':
       case 'bauhinia':
       case 'oak': {
         const leafMat = kind === 'oak' ? this.materials.oakGreen : this.materials.sakuraLeaf;
+        burstColor = kind === 'oak' ? '#86efac' : '#f9a8d4';
         const count = seed > 0.45 ? 2 : 1;
         for (let i = 0; i < count; i += 1) {
           const ox = count === 2 ? (i === 0 ? -0.18 : 0.17) : 0;
@@ -791,6 +1083,7 @@ export class Board3DRenderer {
         break;
       }
       case 'alpine_pine': {
+        burstColor = '#e0f2fe';
         for (let i = 0; i < 2; i += 1) {
           const ox = i === 0 ? -0.15 : 0.16;
           const oz = i === 0 ? 0.1 : -0.14;
@@ -813,6 +1106,7 @@ export class Board3DRenderer {
         break;
       }
       case 'torii': {
+        burstColor = '#fca5a5';
         const postGeo = new THREE.CylinderGeometry(0.036, 0.042, 0.52, 6);
         const pL = new THREE.Mesh(postGeo, this.materials.toriiRed);
         pL.position.set(-0.22, 0.26, 0);
@@ -830,6 +1124,7 @@ export class Board3DRenderer {
       }
       case 'fuji_pond':
       case 'snow_peak': {
+        burstColor = '#ffffff';
         const peak = new THREE.Mesh(this.geo.mountainPeak, this.materials.mountainRock);
         peak.position.set(0, 0.36, 0);
         peak.rotation.y = rotY;
@@ -842,6 +1137,7 @@ export class Board3DRenderer {
         break;
       }
       case 'pagoda': {
+        burstColor = '#fde047';
         for (let tier = 0; tier < 3; tier += 1) {
           const s = 1 - tier * 0.2;
           const body = new THREE.Mesh(
@@ -858,10 +1154,20 @@ export class Board3DRenderer {
           roof.rotation.y = Math.PI / 4;
           roof.castShadow = true;
           g.add(body, roof);
+
+          const lantern = new THREE.Mesh(
+            new THREE.BoxGeometry(0.335 * s, 0.055, 0.335 * s),
+            this.materials.nightWin
+          );
+          lantern.position.y = 0.08 + tier * 0.21;
+          lantern.visible = false;
+          g.add(lantern);
+          this.nightWindowMeshes.push(lantern);
         }
         break;
       }
       case 'big_ben': {
+        burstColor = '#fde047';
         const shaft = new THREE.Mesh(this.geo.towerTall, this.materials.stoneLight);
         shaft.position.y = 0.36;
         shaft.castShadow = true;
@@ -877,6 +1183,7 @@ export class Board3DRenderer {
       case 'cottage':
       case 'chalet':
       case 'ranch_barn': {
+        burstColor = '#fde68a';
         const bodyMat =
           kind === 'ranch_barn'
             ? this.materials.toriiRed
@@ -891,11 +1198,16 @@ export class Board3DRenderer {
         roof.position.y = 0.44;
         roof.rotation.y = Math.PI / 4;
         roof.castShadow = true;
+        const winBand = new THREE.Mesh(this.geo.cottageWinBand, this.materials.nightWin);
+        winBand.position.y = 0.18;
+        winBand.visible = false;
+        this.nightWindowMeshes.push(winBand);
         g.rotation.y = (gx + gy) % 2 === 0 ? 0 : Math.PI / 2;
-        g.add(body, roof);
+        g.add(body, roof, winBand);
         break;
       }
       case 'eiffel': {
+        burstColor = '#fde047';
         const lower = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.5, 4), this.materials.stoneDark);
         lower.position.y = 0.25;
         lower.rotation.y = Math.PI / 4;
@@ -904,10 +1216,15 @@ export class Board3DRenderer {
         upper.position.y = 0.64;
         upper.rotation.y = Math.PI / 4;
         upper.castShadow = true;
-        g.add(lower, upper);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), this.materials.nightWin);
+        beacon.position.y = 0.91;
+        beacon.visible = false;
+        this.nightWindowMeshes.push(beacon);
+        g.add(lower, upper, beacon);
         break;
       }
       case 'windmill': {
+        burstColor = '#fef08a';
         const body = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 0.54, 8), this.materials.stoneLight);
         body.position.y = 0.27;
         body.castShadow = true;
@@ -921,11 +1238,14 @@ export class Board3DRenderer {
         b2.rotation.z = Math.PI / 2;
         rotor.add(b1, b2);
         g.add(body, cap, rotor);
-        this.animatedProps.push({ kind: 'windmill', mesh: rotor, speed: 1.3 });
+        const prop = { kind: 'windmill', mesh: rotor, speed: 1.3, boost: 0 };
+        this.animatedProps.push(prop);
+        entry.windmillProp = prop;
         break;
       }
       case 'lavender':
       case 'sunflower': {
+        burstColor = kind === 'lavender' ? '#c4b5fd' : '#fde047';
         const mat = kind === 'lavender' ? this.materials.lavender : this.materials.sunflowerGold;
         for (let r = -1; r <= 1; r += 1) {
           const row = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.08, 0.12), mat);
@@ -935,6 +1255,7 @@ export class Board3DRenderer {
         break;
       }
       case 'canyon_mesa': {
+        burstColor = '#fdba74';
         const mesa = new THREE.Mesh(this.geo.mesaBase, this.materials.mesaRed);
         mesa.position.y = 0.23;
         mesa.rotation.y = rotY;
@@ -944,6 +1265,7 @@ export class Board3DRenderer {
         break;
       }
       case 'cactus': {
+        burstColor = '#86efac';
         const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.46, 6), this.materials.cactusGreen);
         stem.position.y = 0.23;
         stem.castShadow = true;
@@ -955,6 +1277,7 @@ export class Board3DRenderer {
         break;
       }
       case 'water_tower': {
+        burstColor = '#7dd3fc';
         const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.19, 0.34, 4), this.materials.woodTrunk);
         legs.position.y = 0.17;
         const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.24, 10), this.materials.chaletWood);
@@ -966,6 +1289,7 @@ export class Board3DRenderer {
         break;
       }
       case 'harbour_tower': {
+        burstColor = '#7dd3fc';
         const t1 = new THREE.Mesh(this.geo.towerTall, this.materials.glassTower);
         t1.position.set(-0.14, 0.36, -0.08);
         t1.castShadow = true;
@@ -973,9 +1297,24 @@ export class Board3DRenderer {
         t2.position.set(0.16, 0.25, 0.12);
         t2.castShadow = true;
         g.add(t1, t2);
+        for (const wy of [0.22, 0.4, 0.58]) {
+          const w1 = new THREE.Mesh(this.geo.towerWinBandA, this.materials.nightWin);
+          w1.position.set(-0.14, wy, -0.08);
+          w1.visible = false;
+          g.add(w1);
+          this.nightWindowMeshes.push(w1);
+        }
+        for (const wy of [0.18, 0.34]) {
+          const w2 = new THREE.Mesh(this.geo.towerWinBandB, this.materials.nightWin);
+          w2.position.set(0.16, wy, 0.12);
+          w2.visible = false;
+          g.add(w2);
+          this.nightWindowMeshes.push(w2);
+        }
         break;
       }
       case 'junk_boat': {
+        burstColor = '#7dd3fc';
         const pool = new THREE.Mesh(this.geo.waterCell, this.materials.water);
         pool.position.y = -0.05;
         tileGroup.add(pool);
@@ -994,6 +1333,7 @@ export class Board3DRenderer {
       case 'green_hill':
       case 'sheep':
       default: {
+        burstColor = kind === 'sheep' ? '#ffffff' : '#86efac';
         const hill = new THREE.Mesh(this.geo.canopy, this.materials.oakGreen);
         hill.position.y = 0.14;
         hill.scale.set(1.5, 0.65, 1.5);
@@ -1010,6 +1350,70 @@ export class Board3DRenderer {
     }
 
     tileGroup.add(g);
+
+    entry.interactiveGroup = g;
+    entry.interactiveBaseY = 0.06;
+    entry.interactiveBaseRotY = g.rotation.y;
+    entry.pokeMeta = {
+      kind,
+      burstColor,
+    };
+  }
+
+  /**
+   * Interactive 3D Toybox poke: triggers a lively squash-stretch/bounce/wobble/boost animation
+   * on scenery, stations, flags, windmills, and tunnels. Returns metadata so main.js can play SFX & particles.
+   */
+  pokeTile(gx, gy) {
+    const entry = this.entryByKey.get(`${gx},${gy}`);
+    if (!entry || !entry.interactiveGroup || !entry.pokeMeta) return null;
+
+    const kind = entry.pokeMeta.kind;
+    let style = 'bounce';
+    if (kind === 'sheep') style = 'hop';
+    else if (
+      kind === 'big_ben' ||
+      kind === 'pagoda' ||
+      kind === 'eiffel' ||
+      kind === 'harbour_tower' ||
+      kind === 'torii' ||
+      kind === 'water_tower'
+    ) {
+      style = 'sway';
+    } else if (
+      kind === 'sakura' ||
+      kind === 'bauhinia' ||
+      kind === 'oak' ||
+      kind === 'alpine_pine' ||
+      kind === 'lavender' ||
+      kind === 'sunflower' ||
+      kind === 'cactus'
+    ) {
+      style = 'rustle';
+    } else if (kind === 'junk_boat') {
+      style = 'rock';
+    } else if (kind === 'tunnel') {
+      style = 'rumble';
+    }
+
+    entry.pokeAnim = { t: 0, dur: style === 'hop' ? 0.68 : 0.58, style };
+
+    if (entry.windmillProp) {
+      entry.windmillProp.boost = 3.2;
+    }
+    if (entry.flagPivot) {
+      entry.flagBoostTimer = 2.0;
+    }
+
+    return {
+      poked: true,
+      tile: entry.tile,
+      kind,
+      trainIndex: entry.pokeMeta.trainIndex ?? 0,
+      worldX: entry.worldX,
+      worldZ: entry.worldZ,
+      burstColor: entry.pokeMeta.burstColor || '#fde047',
+    };
   }
 
   _buildCursor3D() {
@@ -1065,10 +1469,11 @@ export class Board3DRenderer {
     return mat;
   }
 
-  update(dt, timeSec, evalResult, cursor, phase) {
+  update(dt, timeSec, evalResult, cursor, phase, collectedGiftKeys = null) {
     if (!this.currentBoard) return;
     const { cols, rows } = this.currentBoard;
-    const lerpAlpha = 1 - Math.exp(-18 * Math.min(0.05, dt));
+    const safeDt = Math.min(0.05, dt);
+    const lerpAlpha = 1 - Math.exp(-18 * safeDt);
 
     for (const entry of this.tileEntries) {
       const tile = entry.tile;
@@ -1124,6 +1529,51 @@ export class Board3DRenderer {
         }
       }
 
+      if (entry.giftGroup) {
+        const gk = `${tile.x},${tile.y}`;
+        const pickedUp = Boolean(collectedGiftKeys?.has(gk));
+        entry.giftGroup.visible = !pickedUp;
+        if (!pickedUp && entry.giftBox) {
+          const onSolvedRoute = Boolean(evalResult.solvedGiftKeys?.has(gk));
+          const onEnergizedRoute = Boolean(evalResult.energizedGiftKeys?.has(gk));
+          const spinSpeed = onSolvedRoute ? 3.8 : onEnergizedRoute ? 2.6 : 1.7;
+          entry.giftBox.rotation.y += spinSpeed * safeDt;
+          if (onSolvedRoute) {
+            entry.giftBox.position.y = 0.19 + Math.abs(Math.sin(timeSec * 6.4)) * 0.11;
+            entry.giftBox.scale.setScalar(1.14);
+            if (entry.giftHalo) entry.giftHalo.material = this.materials.giftHaloReady;
+          } else if (onEnergizedRoute) {
+            entry.giftBox.position.y = 0.17 + Math.abs(Math.sin(timeSec * 4.2)) * 0.06;
+            entry.giftBox.scale.setScalar(1.05);
+            if (entry.giftHalo) entry.giftHalo.material = this.materials.giftHalo;
+          } else {
+            entry.giftBox.position.y = 0.155 + Math.sin(timeSec * 2.6 + tile.x) * 0.025;
+            entry.giftBox.scale.setScalar(1.0);
+            if (entry.giftHalo) entry.giftHalo.material = this.materials.giftHalo;
+          }
+          if (entry.giftHalo) {
+            const hs = 1 + Math.sin(timeSec * (onSolvedRoute ? 6 : 3)) * 0.12;
+            entry.giftHalo.scale.set(hs, hs, 1);
+          }
+        }
+      }
+
+      if (tile.type === TILE_TYPE.TUNNEL && entry.tunnelGlowMesh) {
+        const pairId = entry.tunnelPairId;
+        const activeOwners = evalResult.activeTunnelOwnerMap?.get(pairId);
+        const solvedOwners = evalResult.solvedTunnelOwnerMap?.get(pairId);
+        if (solvedOwners && solvedOwners.size > 0) {
+          const owners = activeOwners && activeOwners.size > 0 ? activeOwners : solvedOwners;
+          entry.tunnelGlowMesh.visible = true;
+          entry.tunnelGlowMesh.material = this._getRouteMaterial(owners, true);
+        } else if (activeOwners && activeOwners.size > 0) {
+          entry.tunnelGlowMesh.visible = true;
+          entry.tunnelGlowMesh.material = this._getRouteMaterial(activeOwners, false);
+        } else {
+          entry.tunnelGlowMesh.visible = false;
+        }
+      }
+
       if (tile.type === TILE_TYPE.END) {
         const tIdx = (tile.trainIndex ?? 0) % this.lineBeaconMats.length;
         const trainEval = evalResult.trains?.find((t) => t.trainIndex === (tile.trainIndex ?? 0));
@@ -1133,19 +1583,71 @@ export class Board3DRenderer {
             ? this.lineBeaconSolvedMats[tIdx]
             : this.lineBeaconMats[tIdx];
         }
+        if (entry.flagBoostTimer > 0) {
+          entry.flagBoostTimer = Math.max(0, entry.flagBoostTimer - safeDt);
+        }
         if (entry.flagPivot) {
-          const waveSpeed = solved ? 6.5 : 2.8;
-          const waveAmp = solved ? 0.34 : 0.16;
+          const boosted = entry.flagBoostTimer > 0;
+          const waveSpeed = boosted ? 14.0 : solved ? 6.5 : 2.8;
+          const waveAmp = boosted ? 0.56 : solved ? 0.34 : 0.16;
           entry.flagPivot.rotation.y = Math.sin(timeSec * waveSpeed + tIdx * 1.4) * waveAmp;
+        }
+      }
+
+      // Interactive Toybox Poke Animations
+      if (entry.pokeAnim && entry.interactiveGroup) {
+        entry.pokeAnim.t += safeDt;
+        const p = Math.min(1, entry.pokeAnim.t / entry.pokeAnim.dur);
+        const g = entry.interactiveGroup;
+        const style = entry.pokeAnim.style;
+
+        if (p >= 1) {
+          g.position.y = entry.interactiveBaseY;
+          g.scale.set(1, 1, 1);
+          g.rotation.x = 0;
+          g.rotation.z = 0;
+          g.rotation.y = entry.interactiveBaseRotY;
+          entry.pokeAnim = null;
+        } else if (style === 'hop') {
+          const hop = Math.abs(Math.sin(p * Math.PI * 2)) * 0.28 * (1 - p * 0.35);
+          const stretch = 1 + Math.sin(p * Math.PI * 4) * 0.16 * (1 - p);
+          g.position.y = entry.interactiveBaseY + hop;
+          g.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
+        } else if (style === 'sway') {
+          const sway = Math.sin(p * Math.PI * 5) * 0.15 * (1 - p);
+          const pop = 1 + Math.sin(p * Math.PI) * 0.14;
+          g.rotation.z = sway;
+          g.scale.set(1 + (1 - pop) * 0.3, pop, 1 + (1 - pop) * 0.3);
+        } else if (style === 'rustle') {
+          const shake = Math.sin(p * Math.PI * 7) * 0.14 * (1 - p);
+          g.rotation.z = shake;
+          g.rotation.x = Math.cos(p * Math.PI * 6) * 0.1 * (1 - p);
+          g.scale.setScalar(1 + Math.sin(p * Math.PI) * 0.12);
+        } else if (style === 'rock') {
+          g.rotation.z = Math.sin(p * Math.PI * 4) * 0.22 * (1 - p);
+          g.position.y = entry.interactiveBaseY + Math.sin(p * Math.PI * 2) * 0.08 * (1 - p);
+        } else if (style === 'rumble') {
+          const r = Math.sin(p * Math.PI * 8) * 0.06 * (1 - p);
+          g.rotation.z = r;
+          g.scale.set(1 + Math.sin(p * Math.PI) * 0.06, 1 + Math.sin(p * Math.PI) * 0.08, 1 + Math.sin(p * Math.PI) * 0.06);
+        } else {
+          const bounce = Math.sin(p * Math.PI) * 0.14;
+          const stretch = 1 + Math.sin(p * Math.PI * 2) * 0.15 * (1 - p);
+          g.position.y = entry.interactiveBaseY + bounce;
+          g.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
         }
       }
     }
 
     for (const prop of this.animatedProps) {
       if (prop.kind === 'windmill') {
-        prop.mesh.rotation.z -= prop.speed * dt;
+        if (prop.boost > 0) {
+          prop.boost = Math.max(0, prop.boost - safeDt);
+        }
+        const effectiveSpeed = prop.speed + (prop.boost > 0 ? 7.5 * Math.min(1, prop.boost) : 0);
+        prop.mesh.rotation.z -= effectiveSpeed * safeDt;
       } else if (prop.kind === 'spin') {
-        prop.mesh.rotation.y += prop.speed * dt;
+        prop.mesh.rotation.y += prop.speed * safeDt;
       } else if (prop.kind === 'bob') {
         prop.mesh.position.y = prop.baseY + Math.sin(timeSec * 2.4) * 0.025;
       } else if (prop.kind === 'pulse') {

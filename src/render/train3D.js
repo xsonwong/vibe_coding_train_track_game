@@ -12,10 +12,13 @@ export class Train3DSystem {
     this.trainMeshes = [];
     this.smokeParticles = [];
     this.confettiParticles = [];
+    this.sparkleParticles = [];
     this.ambientParticles = [];
+    this.timeOfDay = 'day';
 
     this.smokeGeo = new THREE.SphereGeometry(0.06, 7, 7);
     this.confettiGeo = new THREE.BoxGeometry(0.08, 0.02, 0.05);
+    this.sparkleGeo = new THREE.OctahedronGeometry(0.055, 0);
     this.ambientGeo = new THREE.BoxGeometry(0.06, 0.02, 0.06);
   }
 
@@ -29,8 +32,10 @@ export class Train3DSystem {
   clearTransientEffects() {
     for (const p of this.smokeParticles) this.effectsGroup.remove(p.mesh);
     for (const p of this.confettiParticles) this.effectsGroup.remove(p.mesh);
+    for (const p of this.sparkleParticles) this.effectsGroup.remove(p.mesh);
     this.smokeParticles = [];
     this.confettiParticles = [];
+    this.sparkleParticles = [];
   }
 
   buildTrainsForBoard(board) {
@@ -42,6 +47,47 @@ export class Train3DSystem {
       this.trainMeshes.push(rig);
     }
     this._setupAmbientParticles(board);
+    this.setTimeOfDay(this.timeOfDay);
+  }
+
+  setTimeOfDay(mode = 'day') {
+    this.timeOfDay = mode === 'sunset' || mode === 'night' ? mode : 'day';
+    const isNight = this.timeOfDay === 'night';
+    const isSunset = this.timeOfDay === 'sunset';
+    const lightsOn = isNight || isSunset;
+
+    for (const rig of this.trainMeshes) {
+      const flashActive = rig.flashTimer > 0;
+      rig.headlightGroup.visible = lightsOn || flashActive;
+      const beamScale = isNight ? 1.0 : isSunset ? 0.65 : flashActive ? 0.85 : 0;
+      rig.outerBeamMat.opacity = 0.28 * beamScale;
+      rig.innerBeamMat.opacity = 0.36 * beamScale;
+      rig.groundPoolMat.opacity = 0.34 * beamScale;
+
+      if (lightsOn) {
+        rig.matGlass.color.set('#ffe596');
+        rig.matGlass.emissive.set('#ffb703');
+        rig.matGlass.emissiveIntensity = isNight ? 0.92 : 0.45;
+      } else {
+        rig.matGlass.color.set('#1b2836');
+        rig.matGlass.emissive.set('#000000');
+        rig.matGlass.emissiveIntensity = 0;
+      }
+    }
+  }
+
+  pokeTrain(trainIndex = 0) {
+    const rig = this.trainMeshes[trainIndex];
+    if (!rig) return null;
+    rig.hopTimer = 0.55;
+    rig.flashTimer = 0.7;
+    this.setTimeOfDay(this.timeOfDay);
+    return {
+      worldX: rig.head.position.x,
+      worldZ: rig.head.position.z,
+      emitsSmoke: rig.emitsSmoke,
+      themeType: rig.themeType,
+    };
   }
 
   _createTrainRig(theme, trainIndex, showLineMarker) {
@@ -71,6 +117,31 @@ export class Train3DSystem {
     const matBogie = new THREE.MeshStandardMaterial({ color: '#262b33', roughness: 0.75 });
     const matHeadlight = new THREE.MeshBasicMaterial({ color: '#fff5b8' });
     const matBeacon = new THREE.MeshBasicMaterial({ color: lineCfg.hex });
+
+    // Volumetric 3D headlight cone + warm ground light pool (shines ahead in +X)
+    const outerBeamMat = new THREE.MeshBasicMaterial({
+      color: '#fff2a6',
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const innerBeamMat = new THREE.MeshBasicMaterial({
+      color: '#fffbe0',
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const groundPoolMat = new THREE.MeshBasicMaterial({
+      color: '#fde68a',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
 
     const makeChassis = (len, wid) => {
       const g = new THREE.Group();
@@ -123,6 +194,24 @@ export class Train3DSystem {
       }
       return g;
     };
+
+    const headlightGroup = new THREE.Group();
+    const outerCone = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.08, 16, 1, true), outerBeamMat);
+    outerCone.rotation.z = Math.PI / 2;
+    outerCone.position.set(0.79, 0.12, 0);
+    headlightGroup.add(outerCone);
+
+    const innerCone = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.76, 12, 1, true), innerBeamMat);
+    innerCone.rotation.z = Math.PI / 2;
+    innerCone.position.set(0.63, 0.12, 0);
+    headlightGroup.add(innerCone);
+
+    const groundPool = new THREE.Mesh(new THREE.CircleGeometry(0.36, 18), groundPoolMat);
+    groundPool.rotation.x = -Math.PI / 2;
+    groundPool.scale.set(1.45, 0.85, 1);
+    groundPool.position.set(0.76, 0.015, 0);
+    headlightGroup.add(groundPool);
+    headlightGroup.visible = false;
 
     const makeHead = () => {
       const len = 0.48;
@@ -213,6 +302,7 @@ export class Train3DSystem {
         g.add(beacon);
       }
 
+      g.add(headlightGroup);
       return g;
     };
 
@@ -223,6 +313,13 @@ export class Train3DSystem {
       head: makeHead(),
       car1: makeCoach(0.44, 0.225, false),
       car2: makeCoach(0.44, 0.225, true),
+      headlightGroup,
+      outerBeamMat,
+      innerBeamMat,
+      groundPoolMat,
+      matGlass,
+      hopTimer: 0,
+      flashTimer: 0,
       chimneyOffset: theme.trainType === 'steam' ? 0.17 : 0,
     };
   }
@@ -273,29 +370,32 @@ export class Train3DSystem {
     const spacing = 0.5;
     const railY = 0.21;
     const emerge = -0.06;
+    const hopOffset = rig.hopTimer > 0 ? Math.sin((rig.hopTimer / 0.55) * Math.PI) * 0.16 : 0;
 
-    const placeCar = (mesh, dist) => {
+    const placeCar = (mesh, dist, extraY = 0) => {
       const pose = spline.sampleAtDistance(dist);
-      mesh.position.set(pose.x - cols / 2, railY, pose.y - rows / 2);
+      if (pose.hidden) {
+        mesh.visible = false;
+        return pose;
+      }
+      mesh.visible = true;
+      mesh.position.set(pose.x - cols / 2, railY + extraY, pose.y - rows / 2);
       mesh.rotation.y = -pose.angle;
       return pose;
     };
 
-    rig.head.visible = true;
-    const headPose = placeCar(rig.head, headDist);
+    const headPose = placeCar(rig.head, headDist, hopOffset);
 
     const d1 = headDist - spacing;
     if (d1 >= emerge) {
-      rig.car1.visible = true;
-      placeCar(rig.car1, d1);
+      placeCar(rig.car1, d1, 0);
     } else {
       rig.car1.visible = false;
     }
 
     const d2 = headDist - spacing * 2;
     if (d2 >= emerge) {
-      rig.car2.visible = true;
-      placeCar(rig.car2, d2);
+      placeCar(rig.car2, d2, 0);
     } else {
       rig.car2.visible = false;
     }
@@ -306,6 +406,10 @@ export class Train3DSystem {
       worldZ: headPose.y - rows / 2 + Math.sin(headPose.angle) * rig.chimneyOffset,
       headWorldX: headPose.x - cols / 2,
       headWorldZ: headPose.y - rows / 2,
+      hidden: Boolean(headPose.hidden),
+      gridX: headPose.gridX,
+      gridY: headPose.gridY,
+      tunnelPairId: headPose.tunnelPairId ?? null,
     };
   }
 
@@ -347,6 +451,60 @@ export class Train3DSystem {
     }
   }
 
+  spawnGiftSparkles(worldX, worldZ) {
+    const colors = ['#fde047', '#f59e0b', '#fb7185', '#38bdf8', '#4ade80', '#ffffff'];
+    for (let i = 0; i < 24; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: colors[i % colors.length],
+        transparent: true,
+        opacity: 1,
+      });
+      const mesh = new THREE.Mesh(this.sparkleGeo, mat);
+      mesh.position.set(worldX, 0.42, worldZ);
+      this.effectsGroup.add(mesh);
+
+      const angle = (i / 24) * Math.PI * 2 + Math.random() * 0.25;
+      const horiz = 0.55 + Math.random() * 1.45;
+      this.sparkleParticles.push({
+        mesh,
+        mat,
+        vx: Math.cos(angle) * horiz,
+        vy: 1.9 + Math.random() * 1.8,
+        vz: Math.sin(angle) * horiz,
+        gravity: 3.4,
+        life: 0,
+        maxLife: 0.85 + Math.random() * 0.45,
+      });
+    }
+  }
+
+  spawnToyBurst(worldX, worldZ, colorHex = '#f9a8d4', count = 14) {
+    for (let i = 0; i < count; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const mesh = new THREE.Mesh(this.ambientGeo, mat);
+      mesh.position.set(worldX + (Math.random() - 0.5) * 0.28, 0.55, worldZ + (Math.random() - 0.5) * 0.28);
+      mesh.scale.setScalar(1.25);
+      this.effectsGroup.add(mesh);
+
+      const angle = Math.random() * Math.PI * 2;
+      const horiz = 0.45 + Math.random() * 1.05;
+      this.sparkleParticles.push({
+        mesh,
+        mat,
+        vx: Math.cos(angle) * horiz,
+        vy: 1.4 + Math.random() * 1.3,
+        vz: Math.sin(angle) * horiz,
+        gravity: 2.6,
+        life: 0,
+        maxLife: 0.8 + Math.random() * 0.45,
+      });
+    }
+  }
+
   spawnCelebration(worldX, worldZ) {
     const colors = ['#f5b82e', '#34d399', '#38bdf8', '#f87171', '#fb923c', '#f8fafc'];
     for (let i = 0; i < 40; i += 1) {
@@ -376,6 +534,20 @@ export class Train3DSystem {
   updateEffects(dt) {
     const d = Math.min(0.05, dt);
 
+    let needsLightRefresh = false;
+    for (const rig of this.trainMeshes) {
+      if (rig.hopTimer > 0) {
+        rig.hopTimer = Math.max(0, rig.hopTimer - d);
+      }
+      if (rig.flashTimer > 0) {
+        rig.flashTimer = Math.max(0, rig.flashTimer - d);
+        if (rig.flashTimer === 0) needsLightRefresh = true;
+      }
+    }
+    if (needsLightRefresh) {
+      this.setTimeOfDay(this.timeOfDay);
+    }
+
     for (const p of this.ambientParticles) {
       p.mesh.position.x += p.vx * d;
       p.mesh.position.y += p.vy * d;
@@ -403,6 +575,27 @@ export class Train3DSystem {
         s.mesh.position.z += s.vz * d;
         s.mesh.scale.setScalar(s.baseScale * (1 + prog * 1.9));
         s.mat.opacity = s.startOpacity * (1 - prog);
+      }
+    }
+
+    for (let i = this.sparkleParticles.length - 1; i >= 0; i -= 1) {
+      const sp = this.sparkleParticles[i];
+      sp.life += d;
+      const prog = sp.life / sp.maxLife;
+      if (prog >= 1) {
+        this.effectsGroup.remove(sp.mesh);
+        sp.mat.dispose();
+        this.sparkleParticles.splice(i, 1);
+      } else {
+        sp.vy -= sp.gravity * d;
+        sp.mesh.position.x += sp.vx * d;
+        sp.mesh.position.y = Math.max(0.18, sp.mesh.position.y + sp.vy * d);
+        sp.mesh.position.z += sp.vz * d;
+        sp.mesh.rotation.x += 7 * d;
+        sp.mesh.rotation.y += 6 * d;
+        const scale = Math.max(0.2, 1.15 - prog * 0.85);
+        sp.mesh.scale.setScalar(scale);
+        sp.mat.opacity = Math.max(0, 1 - prog);
       }
     }
 

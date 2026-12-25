@@ -48,10 +48,19 @@ export class Scene3D {
     this.boardGroup = new THREE.Group();
     this.trainGroup = new THREE.Group();
     this.effectsGroup = new THREE.Group();
+    this.starsGroup = new THREE.Group();
     this.scene.add(this.tableGroup);
     this.scene.add(this.boardGroup);
     this.scene.add(this.trainGroup);
     this.scene.add(this.effectsGroup);
+    this.scene.add(this.starsGroup);
+
+    this.timeOfDay = 'day';
+    this.currentTheme = null;
+    this.studioPlaneMat = null;
+    this.starPoints = null;
+    this.starMat = null;
+    this._buildNightStars();
 
     // Camera state (target on XZ plane, spherical orbit distance, yaw, pitch)
     this.cols = 6;
@@ -77,6 +86,43 @@ export class Scene3D {
     this._buildTableMeshRefs = [];
   }
 
+  _buildNightStars() {
+    const count = 220;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const starPalette = [
+      new THREE.Color('#ffffff'),
+      new THREE.Color('#fef08a'),
+      new THREE.Color('#bae6fd'),
+      new THREE.Color('#fde68a'),
+    ];
+    for (let i = 0; i < count; i += 1) {
+      const angle = (i / count) * Math.PI * 2 + (i % 7) * 0.37;
+      const radius = 14 + ((i * 19) % 44);
+      const y = -0.3 + ((i * 13) % 100) / 100 * 14;
+      positions[i * 3] = Math.cos(angle) * radius;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = Math.sin(angle) * radius;
+      const c = starPalette[i % starPalette.length];
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.starMat = new THREE.PointsMaterial({
+      size: 0.42,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    this.starPoints = new THREE.Points(geo, this.starMat);
+    this.starsGroup.add(this.starPoints);
+    this.starsGroup.visible = false;
+  }
+
   resize(width, height) {
     const w = Math.max(320, Math.floor(width));
     const h = Math.max(240, Math.floor(height));
@@ -85,12 +131,64 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
   }
 
+  setTimeOfDay(mode = 'day', theme = this.currentTheme) {
+    this.timeOfDay = mode === 'sunset' || mode === 'night' ? mode : 'day';
+    if (theme) this.currentTheme = theme;
+    const activeTheme = this.currentTheme;
+    const p = activeTheme?.palette;
+    const fogDensity = Math.max(0.0045, 0.0135 - this.cols * 0.00036);
+
+    if (this.timeOfDay === 'night') {
+      this.scene.background = new THREE.Color('#0c1730');
+      this.scene.fog = new THREE.FogExp2('#0d1933', fogDensity * 0.88);
+      this.hemiLight.color.set('#6387cc');
+      this.hemiLight.groundColor.set('#1c263b');
+      this.hemiLight.intensity = 0.64;
+      this.sunLight.color.set('#a5c8ff');
+      this.sunLight.intensity = 0.66;
+      this.rimLight.color.set('#4c76b8');
+      this.rimLight.intensity = 0.48;
+      this.renderer.toneMappingExposure = 1.12;
+      if (this.studioPlaneMat) this.studioPlaneMat.color.set('#0a1326');
+      this.starsGroup.visible = true;
+      if (this.starMat) this.starMat.opacity = 0.92;
+    } else if (this.timeOfDay === 'sunset') {
+      this.scene.background = new THREE.Color('#cc7f63');
+      this.scene.fog = new THREE.FogExp2('#bd6e58', fogDensity * 0.95);
+      this.hemiLight.color.set('#ffd4a6');
+      this.hemiLight.groundColor.set('#543647');
+      this.hemiLight.intensity = 0.86;
+      this.sunLight.color.set('#ffa352');
+      this.sunLight.intensity = 1.48;
+      this.rimLight.color.set('#866eb5');
+      this.rimLight.intensity = 0.52;
+      this.renderer.toneMappingExposure = 1.05;
+      if (this.studioPlaneMat) this.studioPlaneMat.color.set('#6b414a');
+      this.starsGroup.visible = true;
+      if (this.starMat) this.starMat.opacity = 0.34;
+    } else {
+      const sky = p?.skyColor || '#c7d9e8';
+      const fog = p?.fogColor || '#cfdeeb';
+      const sun = p?.sunColor || '#fff5e4';
+      this.scene.background = new THREE.Color(sky);
+      this.scene.fog = new THREE.FogExp2(fog, fogDensity);
+      this.hemiLight.color.set('#f2f8ff');
+      this.hemiLight.groundColor.set('#5c5548');
+      this.hemiLight.intensity = 0.92;
+      this.sunLight.color.set(sun);
+      this.sunLight.intensity = 1.52;
+      this.rimLight.color.set('#b4d2f0');
+      this.rimLight.intensity = 0.38;
+      this.renderer.toneMappingExposure = 1.06;
+      if (this.studioPlaneMat) this.studioPlaneMat.color.set(fog);
+      this.starsGroup.visible = false;
+    }
+  }
+
   applyTheme(theme) {
     if (!theme) return;
-    const p = theme.palette;
-    this.scene.background = new THREE.Color(p.skyColor);
-    this.scene.fog = new THREE.FogExp2(p.fogColor, Math.max(0.005, 0.014 - this.cols * 0.00038));
-    this.sunLight.color.set(p.sunColor);
+    this.currentTheme = theme;
+    this.setTimeOfDay(this.timeOfDay, theme);
   }
 
   configureBoardFrame(cols, rows, theme) {
@@ -128,6 +226,7 @@ export class Scene3D {
       roughness: 0.96,
       metalness: 0.0,
     });
+    this.studioPlaneMat = studioMat;
     const studioPlane = new THREE.Mesh(studioGeo, studioMat);
     studioPlane.rotation.x = -Math.PI / 2;
     studioPlane.position.y = -0.68;
@@ -300,6 +399,9 @@ export class Scene3D {
     this.camState.distance += (this.camTarget.distance - this.camState.distance) * alpha;
     this.camState.yaw += (this.camTarget.yaw - this.camState.yaw) * alpha;
     this.camState.pitch += (this.camTarget.pitch - this.camState.pitch) * alpha;
+    if (this.starsGroup && this.starsGroup.visible) {
+      this.starsGroup.rotation.y += Math.min(0.05, dt) * 0.018;
+    }
     this._applyCameraTransform();
   }
 
