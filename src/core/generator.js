@@ -442,6 +442,150 @@ function buildScenicRoute(cols, rows, start, end, stationSet, existingTracks, rn
   return direct || [start, end];
 }
 
+function buildTunnelRoute(
+  cols,
+  rows,
+  start,
+  end,
+  blockedSet,
+  blockedCoords,
+  existingTracks,
+  rng,
+  tunnelPairId
+) {
+  const minPortalSpan = Math.max(3, Math.floor(cols * 0.36));
+
+  const hasOpenNonNorthNeighbor = (x, y, extraBlockedKey = null) => {
+    for (const d of [DIR.EAST, DIR.WEST, DIR.SOUTH]) {
+      const nx = x + DIR_DX[d];
+      const ny = y + DIR_DY[d];
+      if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
+      const nk = cellKey(nx, ny);
+      if (nk === extraBlockedKey || blockedSet.has(nk)) continue;
+      return true;
+    }
+    return false;
+  };
+
+  const candidates = [];
+  for (let y = 0; y < rows; y += 1) {
+    for (let x = 0; x < cols; x += 1) {
+      const k = cellKey(x, y);
+      if (blockedSet.has(k) || existingTracks.has(k)) continue;
+      if (blockedCoords.some((c) => Math.abs(c.x - x) + Math.abs(c.y - y) < 2)) continue;
+      if (!hasOpenNonNorthNeighbor(x, y)) continue;
+      candidates.push({ x, y });
+    }
+  }
+  if (candidates.length < 2) return null;
+
+  const shuffled = shuffle(candidates, rng);
+  const maxAttempts = Math.min(28, shuffled.length * 2);
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const a = shuffled[attempt % shuffled.length];
+    const bIdx = randInt(rng, 0, shuffled.length - 1);
+    const b = shuffled[bIdx];
+    if (a.x === b.x && a.y === b.y) continue;
+    if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < minPortalSpan) continue;
+
+    // Order portals so Portal A lies naturally closer to START and Portal B closer to END
+    const distAB =
+      Math.abs(start.x - a.x) + Math.abs(start.y - a.y) + Math.abs(b.x - end.x) + Math.abs(b.y - end.y);
+    const distBA =
+      Math.abs(start.x - b.x) + Math.abs(start.y - b.y) + Math.abs(a.x - end.x) + Math.abs(a.y - end.y);
+    const portalA = distAB <= distBA ? a : b;
+    const portalB = distAB <= distBA ? b : a;
+    const keyA = cellKey(portalA.x, portalA.y);
+    const keyB = cellKey(portalB.x, portalB.y);
+
+    if (!hasOpenNonNorthNeighbor(portalA.x, portalA.y, keyB)) continue;
+    if (!hasOpenNonNorthNeighbor(portalB.x, portalB.y, keyA)) continue;
+
+    const forbidden1 = new Set(blockedSet);
+    forbidden1.add(keyB);
+    forbidden1.delete(keyA);
+
+    const leg1 = dijkstraSegment(
+      cols,
+      rows,
+      start,
+      portalA,
+      forbidden1,
+      new Set([cellKey(start.x, start.y)]),
+      existingTracks,
+      rng,
+      {
+        initialPrevDir: -1,
+        forbidStartNorth: true,
+        forbidEndNorth: true,
+      }
+    );
+    if (!leg1 || leg1.length < 3) continue;
+
+    const portalAEntryDir = directionBetween(
+      portalA.x,
+      portalA.y,
+      leg1[leg1.length - 2].x,
+      leg1[leg1.length - 2].y
+    );
+    if (portalAEntryDir < 0 || portalAEntryDir === DIR.NORTH) continue;
+
+    const forbidden2 = new Set(blockedSet);
+    forbidden2.add(keyA);
+    forbidden2.add(keyB);
+    forbidden2.delete(cellKey(end.x, end.y));
+
+    const leg1Used = new Set(leg1.map((c) => cellKey(c.x, c.y)));
+    const leg2 = dijkstraSegment(
+      cols,
+      rows,
+      portalB,
+      end,
+      forbidden2,
+      leg1Used,
+      existingTracks,
+      rng,
+      {
+        initialPrevDir: -1,
+        forbidStartNorth: true,
+        forbidEndNorth: true,
+      }
+    );
+    if (!leg2 || leg2.length < 3) continue;
+
+    const portalBEntryDir = directionBetween(portalB.x, portalB.y, leg2[1].x, leg2[1].y);
+    const endEnterDir = directionBetween(
+      end.x,
+      end.y,
+      leg2[leg2.length - 2].x,
+      leg2[leg2.length - 2].y
+    );
+    const startExitDir = directionBetween(leg1[0].x, leg1[0].y, leg1[1].x, leg1[1].y);
+    if (
+      startExitDir < 0 ||
+      startExitDir === DIR.NORTH ||
+      portalBEntryDir < 0 ||
+      portalBEntryDir === DIR.NORTH ||
+      endEnterDir < 0 ||
+      endEnterDir === DIR.NORTH
+    ) {
+      continue;
+    }
+
+    return {
+      leg1,
+      leg2,
+      startExitDir,
+      endEnterDir,
+      portalA: { x: portalA.x, y: portalA.y, entryDir: portalAEntryDir, tunnelPairId },
+      portalB: { x: portalB.x, y: portalB.y, entryDir: portalBEntryDir, tunnelPairId },
+    };
+  }
+
+  return null;
+}
+
 function addTransition(transitionsMap, x, y, d1, d2) {
   if (d1 < 0 || d2 < 0 || d1 === d2) return;
   const k = cellKey(x, y);
@@ -449,13 +593,22 @@ function addTransition(transitionsMap, x, y, d1, d2) {
   transitionsMap.get(k).push([d1, d2]);
 }
 
-function carveScenicLoops(cols, rows, count, routeCellsList, stationSet, transitionsMap, rng) {
+function carveScenicLoops(
+  cols,
+  rows,
+  count,
+  routeCellsList,
+  blockedSet,
+  transitionsMap,
+  rng,
+  loopCellKeys = null
+) {
   const candidates = shuffle(routeCellsList, rng);
   let carved = 0;
 
   for (const anchor of candidates) {
     if (carved >= count) break;
-    if (stationSet.has(cellKey(anchor.x, anchor.y))) continue;
+    if (blockedSet.has(cellKey(anchor.x, anchor.y))) continue;
 
     const rectShapes = shuffle(
       [
@@ -491,17 +644,17 @@ function carveScenicLoops(cols, rows, count, routeCellsList, stationSet, transit
         for (let x = x1 - 1; x >= x0; x -= 1) ring.push({ x, y: y1 });
         for (let y = y1 - 1; y > y0; y -= 1) ring.push({ x: x0, y });
 
-        let hitsStation = false;
+        let hitsBlocked = false;
         let freshCount = 0;
         for (const c of ring) {
           const k = cellKey(c.x, c.y);
-          if (stationSet.has(k)) {
-            hitsStation = true;
+          if (blockedSet.has(k)) {
+            hitsBlocked = true;
             break;
           }
           if (!transitionsMap.has(k)) freshCount += 1;
         }
-        if (hitsStation || freshCount < Math.ceil(ring.length * 0.5)) continue;
+        if (hitsBlocked || freshCount < Math.ceil(ring.length * 0.5)) continue;
 
         for (let i = 0; i < ring.length; i += 1) {
           const prev = ring[(i - 1 + ring.length) % ring.length];
@@ -510,6 +663,7 @@ function carveScenicLoops(cols, rows, count, routeCellsList, stationSet, transit
           const dPrev = directionBetween(curr.x, curr.y, prev.x, prev.y);
           const dNext = directionBetween(curr.x, curr.y, next.x, next.y);
           addTransition(transitionsMap, curr.x, curr.y, dPrev, dNext);
+          if (loopCellKeys) loopCellKeys.add(cellKey(curr.x, curr.y));
         }
 
         carved += 1;
@@ -522,14 +676,14 @@ function carveScenicLoops(cols, rows, count, routeCellsList, stationSet, transit
   return carved;
 }
 
-function carveBranchSidings(cols, rows, count, routeCellsList, stationSet, transitionsMap, rng) {
+function carveBranchSidings(cols, rows, count, routeCellsList, blockedSet, transitionsMap, rng) {
   const candidates = shuffle(routeCellsList, rng);
   let added = 0;
 
   for (const anchor of candidates) {
     if (added >= count) break;
     const ak = cellKey(anchor.x, anchor.y);
-    if (stationSet.has(ak)) continue;
+    if (blockedSet.has(ak)) continue;
 
     const existing = transitionsMap.get(ak) || [];
     const usedPorts = new Set(existing.flat());
@@ -541,7 +695,7 @@ function carveBranchSidings(cols, rows, count, routeCellsList, stationSet, trans
       const ny = anchor.y + DIR_DY[d];
       if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) continue;
       const nk = cellKey(nx, ny);
-      if (stationSet.has(nk)) continue;
+      if (blockedSet.has(nk)) continue;
 
       const anchorPort = Array.from(usedPorts)[0];
       addTransition(transitionsMap, anchor.x, anchor.y, anchorPort, d);
@@ -561,7 +715,7 @@ function carveBranchSidings(cols, rows, count, routeCellsList, stationSet, trans
       for (const sd of spurDirs) {
         const sx = nx + DIR_DX[sd];
         const sy = ny + DIR_DY[sd];
-        if (sx >= 0 && sx < cols && sy >= 0 && sy < rows && !stationSet.has(cellKey(sx, sy))) {
+        if (sx >= 0 && sx < cols && sy >= 0 && sy < rows && !blockedSet.has(cellKey(sx, sy))) {
           addTransition(transitionsMap, nx, ny, enterFrom, sd);
           if (!transitionsMap.has(cellKey(sx, sy))) {
             const endEnter = OPPOSITE_DIR[sd];
@@ -667,9 +821,88 @@ function scrambleBoard(board, rng) {
 }
 
 /**
+ * Place 1 to 3 optional bonus gifts on rotatable track tiles so kids can chase 3 stars
+ * without ever blocking level completion. Every placed gift is verified reachable in solved state.
+ */
+function placeOptionalBonusGifts(board, routeKeySet, loopCellKeys, rng) {
+  const { cols, rows, grid } = board;
+  const targetGifts = cols <= 6 ? 1 : cols <= 10 ? 2 : 3;
+
+  const mainCandidates = [];
+  const loopCandidates = [];
+
+  for (let y = 0; y < rows; y += 1) {
+    for (let x = 0; x < cols; x += 1) {
+      const tile = grid[y][x];
+      if (!isRotatableTrack(tile) || tile.isWaypoint || tile.isBridge) continue;
+      const k = cellKey(x, y);
+      if (routeKeySet.has(k)) {
+        mainCandidates.push(tile);
+      } else if (loopCellKeys.has(k)) {
+        loopCandidates.push(tile);
+      }
+    }
+  }
+
+  const chosen = [];
+  const isWellSpaced = (cand, minDist) =>
+    chosen.every((g) => Math.abs(g.x - cand.x) + Math.abs(g.y - cand.y) >= minDist);
+
+  const pickFrom = (pool, minDist) => {
+    for (const tile of shuffle(pool, rng)) {
+      if (chosen.includes(tile)) continue;
+      if (!isWellSpaced(tile, minDist)) continue;
+      chosen.push(tile);
+      return tile;
+    }
+    return null;
+  };
+
+  // Gift #1 sits on a main solution route so kids naturally discover gift pickups right away
+  pickFrom(mainCandidates, 2) || pickFrom(mainCandidates, 1);
+
+  // Additional gifts prefer scenic loops first (rewarding exploration!), then well-spaced main tracks
+  while (chosen.length < targetGifts) {
+    const picked =
+      (chosen.length === 1 && loopCandidates.length > 0 ? pickFrom(loopCandidates, 2) : null) ||
+      pickFrom(mainCandidates, 3) ||
+      pickFrom(loopCandidates, 2) ||
+      pickFrom(mainCandidates, 2) ||
+      pickFrom(mainCandidates, 1);
+    if (!picked) break;
+  }
+
+  for (const tile of chosen) {
+    tile.bonusGift = true;
+  }
+
+  // Verify every placed gift is collectable in the board's solved state so 3-star is always achievable
+  const check = evaluateBoard(board);
+  const uncollectable = chosen.filter((t) => !check.solvedGiftKeys.has(cellKey(t.x, t.y)));
+  if (uncollectable.length > 0) {
+    const solvedTileSet = new Set();
+    for (const tr of check.trains) {
+      for (const tk of tr.routeTiles) solvedTileSet.add(tk);
+    }
+    const guaranteedPool = mainCandidates.filter(
+      (t) => !t.bonusGift && solvedTileSet.has(cellKey(t.x, t.y))
+    );
+    for (const bad of uncollectable) {
+      bad.bonusGift = false;
+      const idx = chosen.indexOf(bad);
+      if (idx >= 0) chosen.splice(idx, 1);
+      const repl = pickFrom(guaranteedPool, 2) || pickFrom(guaranteedPool, 1);
+      if (repl) repl.bonusGift = true;
+    }
+  }
+
+  return chosen.length;
+}
+
+/**
  * Generate a 100% solvable, never pre-solved 3D railway puzzle up to 20x20,
  * supporting 1 to 5 simultaneous trains, TEE/FOUR_WAY branches, scenic loops,
- * and strict non-North station orientation (stations face EAST, WEST, or SOUTH, never away from camera).
+ * paired non-North 3D mountain tunnels, optional bonus gifts, and strict non-North stations.
  */
 export function generateLevel({
   levelNumber = 1,
@@ -692,24 +925,78 @@ export function generateLevel({
   const { cols, rows } = config;
   const effectiveTrainCount = config.trainCount || 1;
   const stations = pickStations(cols, rows, effectiveTrainCount, rng);
-  const stationSet = new Set();
+  const blockedSet = new Set();
+  const blockedCoords = [];
   for (const st of stations) {
-    stationSet.add(cellKey(st.start.x, st.start.y));
-    stationSet.add(cellKey(st.end.x, st.end.y));
+    blockedSet.add(cellKey(st.start.x, st.start.y));
+    blockedSet.add(cellKey(st.end.x, st.end.y));
+    blockedCoords.push(st.start, st.end);
   }
 
   const transitionsMap = new Map();
   const existingTracks = new Set();
   const trainSolutions = [];
   const allRouteCells = [];
+  const tunnelPortals = [];
+
+  const targetTunnelPairs = cols >= 14 && effectiveTrainCount >= 2 ? 2 : 1;
+  let placedTunnelPairs = 0;
 
   for (const st of stations) {
+    let tunnelRoute = null;
+    if (placedTunnelPairs < targetTunnelPairs) {
+      tunnelRoute = buildTunnelRoute(
+        cols,
+        rows,
+        st.start,
+        st.end,
+        blockedSet,
+        blockedCoords,
+        existingTracks,
+        rng,
+        placedTunnelPairs
+      );
+    }
+
+    if (tunnelRoute) {
+      const { leg1, leg2, startExitDir, endEnterDir, portalA, portalB } = tunnelRoute;
+      tunnelPortals.push(portalA, portalB);
+      blockedSet.add(cellKey(portalA.x, portalA.y));
+      blockedSet.add(cellKey(portalB.x, portalB.y));
+      blockedCoords.push({ x: portalA.x, y: portalA.y }, { x: portalB.x, y: portalB.y });
+      placedTunnelPairs += 1;
+
+      for (const leg of [leg1, leg2]) {
+        for (let i = 1; i < leg.length - 1; i += 1) {
+          const prev = leg[i - 1];
+          const curr = leg[i];
+          const next = leg[i + 1];
+          const dIn = directionBetween(curr.x, curr.y, prev.x, prev.y);
+          const dOut = directionBetween(curr.x, curr.y, next.x, next.y);
+          addTransition(transitionsMap, curr.x, curr.y, dIn, dOut);
+          existingTracks.add(cellKey(curr.x, curr.y));
+          allRouteCells.push(curr);
+        }
+      }
+
+      trainSolutions.push({
+        trainIndex: st.trainIndex,
+        start: st.start,
+        end: st.end,
+        startExitDir,
+        endEnterDir,
+        path: [...leg1, ...leg2],
+        tunnelPairId: portalA.tunnelPairId,
+      });
+      continue;
+    }
+
     const path = buildScenicRoute(
       cols,
       rows,
       st.start,
       st.end,
-      stationSet,
+      blockedSet,
       existingTracks,
       rng
     );
@@ -743,21 +1030,23 @@ export function generateLevel({
     });
   }
 
+  const loopCellKeys = new Set();
   const carvedLoops = carveScenicLoops(
     cols,
     rows,
     config.loops || 0,
     allRouteCells,
-    stationSet,
+    blockedSet,
     transitionsMap,
-    rng
+    rng,
+    loopCellKeys
   );
   const carvedBranches = carveBranchSidings(
     cols,
     rows,
     config.branches || 0,
     allRouteCells,
-    stationSet,
+    blockedSet,
     transitionsMap,
     rng
   );
@@ -772,7 +1061,7 @@ export function generateLevel({
         if (idx <= 1 || idx >= sol.path.length - 2) continue;
         const c = sol.path[idx];
         const k = cellKey(c.x, c.y);
-        if (stationSet.has(k) || waypointMap.has(k)) continue;
+        if (blockedSet.has(k) || waypointMap.has(k)) continue;
         const tr = transitionsMap.get(k) || [];
         if (new Set(tr.flat()).size === 2) {
           waypointMap.set(k, sol.trainIndex);
@@ -806,6 +1095,20 @@ export function generateLevel({
       locked: true,
       entryDir: sol.endEnterDir,
       trainIndex: sol.trainIndex,
+      onSolutionPath: true,
+    });
+  }
+
+  for (const tp of tunnelPortals) {
+    grid[tp.y][tp.x] = createTile({
+      x: tp.x,
+      y: tp.y,
+      type: TILE_TYPE.TUNNEL,
+      rotation: 0,
+      solutionRotation: 0,
+      locked: true,
+      entryDir: tp.entryDir,
+      tunnelPairId: tp.tunnelPairId,
       onSolutionPath: true,
     });
   }
@@ -952,10 +1255,14 @@ export function generateLevel({
     stats: {
       loops: carvedLoops,
       branches: Math.max(carvedBranches, branchTilesCount),
+      tunnels: placedTunnelPairs,
+      gifts: 0,
     },
     movesCount: 0,
     hintsUsed: 0,
   };
+
+  board.stats.gifts = placeOptionalBonusGifts(board, routeKeySet, loopCellKeys, rng);
 
   const solvedCheck = evaluateBoard(board);
   if (!solvedCheck.isSolved) {

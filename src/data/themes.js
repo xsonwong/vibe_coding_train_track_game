@@ -18,6 +18,7 @@ export const THEMES = [
     bridgeStyle: 'red_arch',
     sceneryKinds: ['sakura', 'torii', 'fuji_pond', 'pagoda'],
     particleType: 'sakura',
+    giftMeta: { icon: '🍱', label: '富士便當禮盒', boxHex: '#e11d48', ribbonHex: '#fde047' },
     defaultMusicIndex: 0,
     palette: {
       skyColor: '#c7d9e8',
@@ -58,6 +59,7 @@ export const THEMES = [
     bridgeStyle: 'stone',
     sceneryKinds: ['big_ben', 'oak', 'cottage', 'sheep'],
     particleType: 'leaves',
+    giftMeta: { icon: '🎁', label: '皇家郵政禮包', boxHex: '#dc2626', ribbonHex: '#facc15' },
     defaultMusicIndex: 1,
     palette: {
       skyColor: '#b9cad8',
@@ -98,6 +100,7 @@ export const THEMES = [
     bridgeStyle: 'viaduct',
     sceneryKinds: ['alpine_pine', 'chalet', 'snow_peak', 'alpine_pine'],
     particleType: 'snow',
+    giftMeta: { icon: '🍫', label: '瑞士朱古力盒', boxHex: '#7c2d12', ribbonHex: '#f59e0b' },
     defaultMusicIndex: 3,
     palette: {
       skyColor: '#bed6ea',
@@ -138,6 +141,7 @@ export const THEMES = [
     bridgeStyle: 'stone',
     sceneryKinds: ['eiffel', 'lavender', 'windmill', 'sunflower'],
     particleType: 'sunmotes',
+    giftMeta: { icon: '🥐', label: '法式牛角包盒', boxHex: '#2563eb', ribbonHex: '#fbbf24' },
     defaultMusicIndex: 2,
     palette: {
       skyColor: '#d7d6cb',
@@ -178,6 +182,7 @@ export const THEMES = [
     bridgeStyle: 'wood',
     sceneryKinds: ['canyon_mesa', 'cactus', 'water_tower', 'ranch_barn'],
     particleType: 'dust',
+    giftMeta: { icon: '⭐', label: '西部金星寶盒', boxHex: '#d97706', ribbonHex: '#fef08a' },
     defaultMusicIndex: 4,
     palette: {
       skyColor: '#d9be9f',
@@ -218,6 +223,7 @@ export const THEMES = [
     bridgeStyle: 'cable',
     sceneryKinds: ['harbour_tower', 'junk_boat', 'bauhinia', 'green_hill'],
     particleType: 'petals',
+    giftMeta: { icon: '🥟', label: '港式點心禮盒', boxHex: '#be123c', ribbonHex: '#fcd34d' },
     defaultMusicIndex: 0,
     palette: {
       skyColor: '#b7cedf',

@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { DIR, TILE_TYPE, TRAIN_LINE_COLORS, blendLineColors } from '../src/core/constants.js';
+import {
+  DIR,
+  TILE_TYPE,
+  TRAIN_LINE_COLORS,
+  blendLineColors,
+  computeLevelStars,
+  resolveTimeOfDay,
+} from '../src/core/constants.js';
 import {
   createTile,
   findExitPort,
@@ -167,6 +174,13 @@ test('generateLevel supports 1 to 5 trains up to 20x20, 100% solvable, and NEVER
               tile.entryDir,
               DIR.NORTH,
               `END station at (${x},${y}) in ${spec.mode} #${i} must not face NORTH`
+            );
+          }
+          if (tile.type === TILE_TYPE.TUNNEL) {
+            assert.notEqual(
+              tile.entryDir,
+              DIR.NORTH,
+              `TUNNEL portal at (${x},${y}) in ${spec.mode} #${i} must not face NORTH`
             );
           }
         }
@@ -661,4 +675,129 @@ test('blendLineColors preserves single-line colors and vividly blends overlappin
   for (const [pk, owners] of ev.activePairOwnerMap.entries()) {
     assert.deepEqual(Array.from(owners).sort(), Array.from(ev.solvedPairOwnerMap.get(pk)).sort());
   }
+});
+
+test('paired mountain tunnels support bidirectional BFS routing and underground spline hiding', () => {
+  // Layout:
+  // Row 0: START(0,0,E) -> STRAIGHT(1,0,EW) -> TUNNEL_A(2,0,mouth=W, pair=0) | SCENERY(3,0)
+  // Row 1: SCENERY(0,1) | TUNNEL_B(1,1,mouth=E, pair=0) -> STRAIGHT(2,1,EW) -> END(3,1,W)
+  const makeGrid = (mouthA) => [
+    [
+      createTile({ x: 0, y: 0, type: TILE_TYPE.START, locked: true, exitDir: DIR.EAST, trainIndex: 0 }),
+      createTile({ x: 1, y: 0, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
+      createTile({ x: 2, y: 0, type: TILE_TYPE.TUNNEL, locked: true, entryDir: mouthA, tunnelPairId: 0 }),
+      createTile({ x: 3, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
+    ],
+    [
+      createTile({ x: 0, y: 1, type: TILE_TYPE.SCENERY, locked: true }),
+      createTile({ x: 1, y: 1, type: TILE_TYPE.TUNNEL, locked: true, entryDir: DIR.EAST, tunnelPairId: 0 }),
+      createTile({ x: 2, y: 1, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
+      createTile({ x: 3, y: 1, type: TILE_TYPE.END, locked: true, entryDir: DIR.WEST, trainIndex: 0 }),
+    ],
+  ];
+
+  // Entering rocky side of Tunnel A (mouth faces SOUTH instead of WEST) must NOT pass
+  const blockedEv = evaluateBoard({ cols: 4, rows: 2, grid: makeGrid(DIR.SOUTH) });
+  assert.equal(blockedEv.isSolved, false);
+
+  // Entering Tunnel A mouth (WEST) teleports underground to Tunnel B (exits EAST) -> END
+  const solvedEv = evaluateBoard({ cols: 4, rows: 2, grid: makeGrid(DIR.WEST) });
+  assert.equal(solvedEv.isSolved, true);
+  assert.ok(solvedEv.activeTunnelOwnerMap.get(0)?.has(0));
+
+  const steps = solvedEv.trains[0].routeSteps;
+  assert.ok(steps.some((s) => s.isTunnelEnter && s.x === 2 && s.y === 0));
+  assert.ok(steps.some((s) => s.isTunnelExit && s.x === 1 && s.y === 1));
+
+  // Verify spline contains hidden underground segment for car-by-car tunnel disappearance
+  const spline = buildTrainSpline(steps, 1);
+  const hiddenSeg = spline.segments.find((seg) => seg.kind === 'tunnel_hidden');
+  assert.ok(hiddenSeg && hiddenSeg.hidden === true && hiddenSeg.length >= 1.0);
+  const midHidden = spline.sampleAtDistance(hiddenSeg.startDist + hiddenSeg.length * 0.5);
+  assert.equal(midHidden.hidden, true);
+  const beforeHidden = spline.sampleAtDistance(Math.max(0, hiddenSeg.startDist - 0.2));
+  const afterHidden = spline.sampleAtDistance(Math.min(spline.totalLength, hiddenSeg.startDist + hiddenSeg.length + 0.2));
+  assert.equal(beforeHidden.hidden, false);
+  assert.equal(afterHidden.hidden, false);
+
+  // Bidirectional check: START at (3,1) going WEST -> Tunnel B -> underground -> Tunnel A -> END at (0,0)
+  const reverseGrid = [
+    [
+      createTile({ x: 0, y: 0, type: TILE_TYPE.END, locked: true, entryDir: DIR.EAST, trainIndex: 0 }),
+      createTile({ x: 1, y: 0, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
+      createTile({ x: 2, y: 0, type: TILE_TYPE.TUNNEL, locked: true, entryDir: DIR.WEST, tunnelPairId: 0 }),
+      createTile({ x: 3, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
+    ],
+    [
+      createTile({ x: 0, y: 1, type: TILE_TYPE.SCENERY, locked: true }),
+      createTile({ x: 1, y: 1, type: TILE_TYPE.TUNNEL, locked: true, entryDir: DIR.EAST, tunnelPairId: 0 }),
+      createTile({ x: 2, y: 1, type: TILE_TYPE.STRAIGHT, rotation: 1 }),
+      createTile({ x: 3, y: 1, type: TILE_TYPE.START, locked: true, exitDir: DIR.WEST, trainIndex: 0 }),
+    ],
+  ];
+  const revEv = evaluateBoard({ cols: 4, rows: 2, grid: reverseGrid });
+  assert.equal(revEv.isSolved, true, 'Tunnels must work bidirectionally (B -> A as well as A -> B)');
+});
+
+test('optional bonus gifts never block completion, reward detours, and award 1-3 stars cleanly', () => {
+  // Row 0: SCENERY | CURVE(1,0, E-S) -> CURVE(2,0, S-W, bonusGift!) | SCENERY
+  // Row 1: START(0,1,E) -> TEE(1,1, W-N-E) -> TEE(2,1, W-N-E) -> END(3,1,W)
+  const makeBoard = (giftCurveRot) => ({
+    cols: 4,
+    rows: 2,
+    grid: [
+      [
+        createTile({ x: 0, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
+        createTile({ x: 1, y: 0, type: TILE_TYPE.CURVE, rotation: 1 }), // E-S
+        createTile({ x: 2, y: 0, type: TILE_TYPE.CURVE, rotation: giftCurveRot, bonusGift: true }), // rot 2 => S-W
+        createTile({ x: 3, y: 0, type: TILE_TYPE.SCENERY, locked: true }),
+      ],
+      [
+        createTile({ x: 0, y: 1, type: TILE_TYPE.START, locked: true, exitDir: DIR.EAST, trainIndex: 0 }),
+        createTile({ x: 1, y: 1, type: TILE_TYPE.TEE, rotation: 3 }), // W-N-E
+        createTile({ x: 2, y: 1, type: TILE_TYPE.TEE, rotation: 3 }), // W-N-E
+        createTile({ x: 3, y: 1, type: TILE_TYPE.END, locked: true, entryDir: DIR.WEST, trainIndex: 0 }),
+      ],
+    ],
+  });
+
+  // Gift branch disconnected (rot 0 = N-E): level STILL solves cleanly (never blocks kids!)
+  const skipEv = evaluateBoard(makeBoard(0));
+  assert.equal(skipEv.isSolved, true);
+  assert.equal(skipEv.totalGifts, 1);
+  assert.equal(skipEv.solvedGiftKeys.size, 0);
+
+  // Gift branch connected (rot 2 = S-W): smart BFS detours through the gift!
+  const takeEv = evaluateBoard(makeBoard(2));
+  assert.equal(takeEv.isSolved, true);
+  assert.equal(takeEv.totalGifts, 1);
+  assert.equal(takeEv.solvedGiftKeys.has('2,0'), true);
+
+  // 3-star scoring rules
+  assert.equal(computeLevelStars({ collectedGifts: 0, totalGifts: 3 }), 1);
+  assert.equal(computeLevelStars({ collectedGifts: 1, totalGifts: 3 }), 2);
+  assert.equal(computeLevelStars({ collectedGifts: 2, totalGifts: 3 }), 2);
+  assert.equal(computeLevelStars({ collectedGifts: 3, totalGifts: 3 }), 3);
+  assert.equal(computeLevelStars({ collectedGifts: 1, totalGifts: 1 }), 3);
+  assert.equal(computeLevelStars({ collectedGifts: 0, totalGifts: 0, hintsUsed: 0 }), 3);
+  assert.equal(computeLevelStars({ collectedGifts: 0, totalGifts: 0, hintsUsed: 2 }), 2);
+  assert.equal(computeLevelStars({ collectedGifts: 0, totalGifts: 0, hintsUsed: 4 }), 1);
+
+  // Time-of-day resolver & per-country gift metadata
+  assert.equal(resolveTimeOfDay('day', 5), 'day');
+  assert.equal(resolveTimeOfDay('sunset', 5), 'sunset');
+  assert.equal(resolveTimeOfDay('night', 5), 'night');
+  assert.deepEqual(
+    [1, 2, 3, 4].map((lvl) => resolveTimeOfDay('auto', lvl)),
+    ['day', 'sunset', 'night', 'day']
+  );
+
+  for (const theme of THEMES) {
+    assert.ok(theme.giftMeta && theme.giftMeta.icon && theme.giftMeta.label && theme.giftMeta.boxHex);
+  }
+
+  // Generated boards include paired tunnels and guaranteed-collectable optional gifts
+  const genBoard = generateLevel({ levelNumber: 3, mode: 'dual', seed: 12345 });
+  assert.ok(genBoard.stats.tunnels >= 1, 'Expected at least 1 mountain tunnel pair on generated board');
+  assert.ok(genBoard.stats.gifts >= 1, 'Expected at least 1 optional bonus gift on generated board');
 });

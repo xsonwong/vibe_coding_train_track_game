@@ -210,14 +210,8 @@
 - **對應 Prompt**：
   > 1, 2, 3 都可以做
 
-
-
-
-
-
-
-
-
-
-
-
+### Commit 28 — 穿山隧道核心尋路與生成器、選配禮物三星評分核心引擎
+- **階段說明**：於 `src/core/constants.js` 新增 `TILE_TYPE.TUNNEL`、`TIME_OF_DAY_OPTIONS`、`TUNNEL_PAIR_COLORS`、`resolveTimeOfDay()` 與 `computeLevelStars()`；於 `src/data/themes.js` 為六個國家加入專屬 `giftMeta` 特色禮盒設定；於 `src/core/tiles.js` 支援 `bonusGift` 與 `tunnelPairId`；於 `src/core/solver.js` 實作雙向成對穿山隧道 BFS 尋路、`activeTunnelOwnerMap` 光色追蹤、逐節車廂地下隱藏樣條（`tunnel_hidden`）與無壓力選配禮物尋路加分；於 `src/core/generator.js` 實作嚴格不朝北成對穿山隧道生成與 100% 可收集禮物放置；擴充 `tests/core.test.js`（17/17 全部通過，涵蓋 48 個 `6×6`–`20×20` 關卡）。
+- **交付檔案**：`src/core/constants.js`、`src/data/themes.js`、`src/core/tiles.js`、`src/core/solver.js`、`src/core/generator.js`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 1, 2, 3 都可以做
