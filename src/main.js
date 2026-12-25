@@ -2,7 +2,10 @@ import {
   DIFFICULTY_MODES,
   GRID_SIZE_OPTIONS,
   MAX_TRAINS,
+  TIME_OF_DAY_OPTIONS,
   TRAIN_COUNT_OPTIONS,
+  computeLevelStars,
+  resolveTimeOfDay,
 } from './core/constants.js';
 import { isRotatableTrack, isTileAlignedToSolution, rotateTile } from './core/tiles.js';
 import { buildTrainSpline, evaluateBoard } from './core/solver.js';
@@ -57,6 +60,8 @@ class WorldRail3DGame {
           : null,
       themeId: saved.themeId || THEMES[0].id,
       lockedTheme: Boolean(saved.lockedTheme),
+      timeOfDay: TIME_OF_DAY_OPTIONS.some((o) => o.id === saved.timeOfDay) ? saved.timeOfDay : 'day',
+      totalStars: Math.max(0, Number(saved.totalStars) || 0),
       autoSpeakWord: saved.autoSpeakWord !== undefined ? Boolean(saved.autoSpeakWord) : true,
       learnedWords: Array.isArray(saved.learnedWords) ? saved.learnedWords : [],
       learnedEnglishWords: Array.isArray(saved.learnedEnglishWords) ? saved.learnedEnglishWords : [],
@@ -76,6 +81,7 @@ class WorldRail3DGame {
 
     this.runningTrains = [];
     this.idlePreviewSplines = [];
+    this.collectedGiftKeys = new Set();
     this.cameraFollowTrain = false;
     this.boostTimer = 0;
     this.currentLesson = null; // { lang: 'zh' | 'en', entry }
@@ -115,12 +121,15 @@ class WorldRail3DGame {
       hudLevelLabel: document.getElementById('hud-level-label'),
       hudGridBadge: document.getElementById('hud-grid-badge'),
       hudTrainsStatus: document.getElementById('hud-trains-status'),
+      hudGiftBadge: document.getElementById('hud-gift-badge'),
       hudWaypointBadge: document.getElementById('hud-waypoint-badge'),
       gamepadIndicator: document.getElementById('gamepad-indicator'),
       trainBanner: document.getElementById('train-banner'),
       trainBannerText: document.getElementById('train-banner-text'),
       celebrationModal: document.getElementById('celebration-modal'),
       celebrationStamp: document.getElementById('celebration-stamp'),
+      celebrationStars: document.getElementById('celebration-stars'),
+      celebrationGiftSummary: document.getElementById('celebration-gift-summary'),
       celebrationTitle: document.getElementById('celebration-title'),
       celebrationSubtitle: document.getElementById('celebration-subtitle'),
       statLevel: document.getElementById('stat-level'),
@@ -143,11 +152,13 @@ class WorldRail3DGame {
       chkFollowTrain: document.getElementById('chk-follow-train'),
       menuModal: document.getElementById('menu-modal'),
       menuBoardSummary: document.getElementById('menu-board-summary'),
+      menuStarsSummary: document.getElementById('menu-stars-summary'),
       menuWordsSummary: document.getElementById('menu-words-summary'),
       btnMenuMute: document.getElementById('btn-menu-mute'),
       chkLockTheme: document.getElementById('chk-lock-theme'),
       gridSizePicker: document.getElementById('grid-size-picker'),
       trainCountPicker: document.getElementById('train-count-picker'),
+      timeOfDayPicker: document.getElementById('time-of-day-picker'),
       countryGrid: document.getElementById('country-grid'),
       difficultyGrid: document.getElementById('difficulty-grid'),
       musicGrid: document.getElementById('music-grid'),
@@ -422,6 +433,21 @@ class WorldRail3DGame {
     updateSize();
   }
 
+  applyTimeOfDay() {
+    const resolved = resolveTimeOfDay(this.state.timeOfDay, this.state.levelNumber);
+    this.scene3D.setTimeOfDay(resolved, this.board?.theme);
+    this.board3D.setTimeOfDay(resolved);
+    this.train3D.setTimeOfDay(resolved);
+  }
+
+  setTimeOfDay(setting) {
+    if (!TIME_OF_DAY_OPTIONS.some((o) => o.id === setting)) return;
+    this.state.timeOfDay = setting;
+    this.persist();
+    this.applyTimeOfDay();
+    this.renderSettingsGrids();
+  }
+
   startLevel(levelNumber, overrideTheme = false) {
     this.dom.celebrationModal.hidden = true;
     this.dom.trainBanner.hidden = true;
@@ -442,11 +468,13 @@ class WorldRail3DGame {
     this.evalResult = evaluateBoard(this.board);
     this.phase = 'PUZZLE';
     this.runningTrains = [];
+    this.collectedGiftKeys.clear();
     this.boostTimer = 0;
 
     this.scene3D.configureBoardFrame(this.board.cols, this.board.rows, this.board.theme);
     this.board3D.buildBoard(this.board);
     this.train3D.buildTrainsForBoard(this.board);
+    this.applyTimeOfDay();
 
     this.idlePreviewSplines = this.evalResult.trains.map((t) => {
       const startStep = t.routeSteps?.[0];
@@ -484,7 +512,9 @@ class WorldRail3DGame {
     this.dom.hudCountryCity.textContent = `${t.country}・${t.city}`;
     this.dom.hudLevelLabel.textContent = `第 ${this.state.levelNumber} 關`;
     this.dom.hudGridBadge.textContent = `${this.board.cols}×${this.board.rows}`;
-    this.dom.menuBoardSummary.textContent = `目前：${this.board.cols}×${this.board.rows} · ${this.board.trainCount} 車 · 分支 ${this.board.stats.branches} · 環迴 ${this.board.stats.loops}`;
+    const tunnelInfo = this.board.stats.tunnels > 0 ? ` · 隧道 ${this.board.stats.tunnels}` : '';
+    const giftInfo = this.board.stats.gifts > 0 ? ` · 禮盒 ${this.board.stats.gifts}` : '';
+    this.dom.menuBoardSummary.textContent = `目前：${this.board.cols}×${this.board.rows} · ${this.board.trainCount} 車 · 分支 ${this.board.stats.branches} · 環迴 ${this.board.stats.loops}${tunnelInfo}${giftInfo}`;
 
     this.dom.hudTrainsStatus.innerHTML = '';
     if (this.evalResult?.trains) {
@@ -499,6 +529,21 @@ class WorldRail3DGame {
           : `${tr.trainIndex + 1} 號車尚未接通終點`;
         this.dom.hudTrainsStatus.appendChild(pill);
       }
+    }
+
+    if (this.evalResult && this.evalResult.totalGifts > 0) {
+      const icon = t.giftMeta?.icon || '🎁';
+      const total = this.evalResult.totalGifts;
+      const count =
+        this.phase === 'PUZZLE'
+          ? this.evalResult.solvedGiftKeys?.size || 0
+          : this.collectedGiftKeys.size;
+      this.dom.hudGiftBadge.hidden = false;
+      this.dom.hudGiftBadge.textContent = `${icon} ${count}/${total}`;
+      this.dom.hudGiftBadge.classList.toggle('complete', count >= total);
+      this.dom.hudGiftBadge.title = `${t.giftMeta?.label || '特色禮盒'}（順路收集拎三星，不收集亦照樣過關）`;
+    } else {
+      this.dom.hudGiftBadge.hidden = true;
     }
 
     if (this.evalResult && this.evalResult.totalWaypoints > 0) {
@@ -520,11 +565,100 @@ class WorldRail3DGame {
     this.dom.gamepadIndicator.hidden = !connected;
   }
 
+  pokeTileAt(x, y) {
+    if (!this.board) return false;
+    const res = this.board3D.pokeTile(x, y);
+    if (!res) {
+      this.input.rumble(22, 0.05, 0);
+      return false;
+    }
+
+    this.input.rumble(28, 0.09, 0.05);
+    const kind = res.kind;
+
+    if (kind === 'start_station') {
+      const trainInfo = this.train3D.pokeTrain(res.trainIndex);
+      this.sound.playTrainWhistle(this.board.theme.trainType);
+      // Strictly preserve zero-smoke invariant for electric trains even when poked!
+      if (this.board.theme.emitsSmoke && trainInfo) {
+        this.train3D.spawnSmoke(
+          trainInfo.worldX,
+          0.52,
+          trainInfo.worldZ,
+          this.board.theme.trainType,
+          true
+        );
+      } else {
+        this.train3D.spawnToyBurst(res.worldX, res.worldZ, res.burstColor, 10);
+      }
+      return true;
+    }
+
+    if (kind === 'end_flag') {
+      this.sound.playHintChime();
+      this.train3D.spawnToyBurst(res.worldX, res.worldZ, '#fde047', 16);
+      return true;
+    }
+
+    if (kind === 'tunnel') {
+      this.sound.playTunnelWhoosh();
+      this.train3D.spawnToyBurst(res.worldX, res.worldZ, res.burstColor, 12);
+      return true;
+    }
+
+    if (kind === 'sheep') {
+      this.sound.playSheepBaa();
+      this.train3D.spawnToyBurst(res.worldX, res.worldZ, '#ffffff', 9);
+      return true;
+    }
+
+    if (
+      kind === 'big_ben' ||
+      kind === 'pagoda' ||
+      kind === 'eiffel' ||
+      kind === 'torii' ||
+      kind === 'harbour_tower'
+    ) {
+      this.sound.playBellChime();
+      this.train3D.spawnToyBurst(res.worldX, res.worldZ, res.burstColor, 14);
+      return true;
+    }
+
+    if (kind === 'junk_boat') {
+      this.sound.playBoatHorn();
+      this.train3D.spawnToyBurst(res.worldX, res.worldZ, '#7dd3fc', 12);
+      return true;
+    }
+
+    if (kind === 'windmill') {
+      this.sound.playWindmillWhoosh();
+      this.train3D.spawnToyBurst(res.worldX, res.worldZ, '#fef08a', 12);
+      return true;
+    }
+
+    if (
+      kind === 'sakura' ||
+      kind === 'bauhinia' ||
+      kind === 'oak' ||
+      kind === 'alpine_pine' ||
+      kind === 'lavender' ||
+      kind === 'sunflower'
+    ) {
+      this.sound.playLeafRustle();
+      this.train3D.spawnToyBurst(res.worldX, res.worldZ, res.burstColor, 20);
+      return true;
+    }
+
+    this.sound.playToyPop();
+    this.train3D.spawnToyBurst(res.worldX, res.worldZ, res.burstColor, 12);
+    return true;
+  }
+
   rotateAt(x, y, deltaSteps) {
     if (!this.board || this.phase !== 'PUZZLE') return;
     const tile = this.board.grid[y]?.[x];
     if (!isRotatableTrack(tile)) {
-      this.input.rumble(22, 0.05, 0);
+      this.pokeTileAt(x, y);
       return;
     }
 
@@ -545,6 +679,7 @@ class WorldRail3DGame {
     this.phase = 'RUNNING';
     this.focusArea = 'board';
     this.clearDomFocusHighlight();
+    this.collectedGiftKeys.clear();
     this.boostTimer = 0;
     if (!this.cameraFollowTrain) {
       this.scene3D.fitBoard(false);
@@ -557,10 +692,13 @@ class WorldRail3DGame {
         spline,
         dist: Math.min(0.18, spline.totalLength * 0.1),
         arrived: false,
+        wasHidden: false,
         smokeTimer: 0,
         lastWorldPos: null,
       };
     });
+
+    this.updateHud();
 
     const count = this.runningTrains.length;
     this.dom.trainBannerText.textContent =
@@ -583,10 +721,10 @@ class WorldRail3DGame {
     this.boostTimer = 0.9;
     this.sound.playTrainWhistle(this.board.theme.trainType);
     this.input.rumble(45, 0.18, 0.08);
-    // Electric trains NEVER emit smoke! Only steam & diesel emit a boost puff.
+    // Electric trains NEVER emit smoke! Only steam & diesel emit a boost puff when above ground.
     if (this.board.theme.emitsSmoke) {
       for (const rt of this.runningTrains) {
-        if (!rt.arrived && rt.lastWorldPos) {
+        if (!rt.arrived && rt.lastWorldPos && !rt.lastWorldPos.hidden) {
           this.train3D.spawnSmoke(
             rt.lastWorldPos.worldX,
             rt.lastWorldPos.worldY,
@@ -706,6 +844,21 @@ class WorldRail3DGame {
     const t = this.board.theme;
     this.state.stamps[t.id] = (this.state.stamps[t.id] || 0) + 1;
 
+    // Ensure every gift along the solved routes is credited even at high train speed
+    if (this.evalResult?.solvedGiftKeys) {
+      for (const gk of this.evalResult.solvedGiftKeys) {
+        this.collectedGiftKeys.add(gk);
+      }
+    }
+    const totalGifts = this.evalResult?.totalGifts || 0;
+    const collectedGifts = this.collectedGiftKeys.size;
+    const earnedStars = computeLevelStars({
+      collectedGifts,
+      totalGifts,
+      hintsUsed: this.board.hintsUsed,
+    });
+    this.state.totalStars = (this.state.totalStars || 0) + earnedStars;
+
     // Strictly alternate ("梅花間竹") between Chinese and English lessons across cleared levels
     const picked = pickAlternatingLesson({
       nextLang: this.state.nextLessonLang,
@@ -729,10 +882,29 @@ class WorldRail3DGame {
       }
     }
     this.persist();
+    this.updateHud();
     this.renderSettingsGrids();
 
     const n = this.board.trainCount;
     this.dom.celebrationStamp.textContent = `${t.flag} ${t.country} 鐵道印章 +1`;
+    this.dom.celebrationStars.innerHTML = Array.from({ length: 3 }, (_, idx) =>
+      `<span class="${idx < earnedStars ? 'star-on' : 'star-off'}">⭐</span>`
+    ).join('');
+    this.dom.celebrationStars.setAttribute('aria-label', `獲得 ${earnedStars} 顆星`);
+
+    if (totalGifts > 0) {
+      const icon = t.giftMeta?.icon || '🎁';
+      const label = t.giftMeta?.label || '特色禮盒';
+      this.dom.celebrationGiftSummary.hidden = false;
+      this.dom.celebrationGiftSummary.textContent =
+        collectedGifts >= totalGifts
+          ? `${icon} 全收齊 ${collectedGifts}/${totalGifts} ${label} · 滿三星！`
+          : `${icon} 收集 ${collectedGifts}/${totalGifts} ${label}`;
+      this.dom.celebrationGiftSummary.classList.toggle('complete', collectedGifts >= totalGifts);
+    } else {
+      this.dom.celebrationGiftSummary.hidden = true;
+    }
+
     this.dom.celebrationTitle.textContent =
       n > 1 ? `${n} 架列車全數安全返抵 ${t.city} 終點！` : `順利抵達 ${t.city} 終點站！`;
     this.dom.statLevel.textContent = `第 ${this.state.levelNumber} 關`;
@@ -928,6 +1100,22 @@ class WorldRail3DGame {
       this.dom.difficultyGrid.appendChild(btn);
     }
 
+    // Time of Day Picker (Day / Sunset / Night / Auto)
+    if (this.dom.timeOfDayPicker) {
+      this.dom.timeOfDayPicker.innerHTML = '';
+      for (const opt of TIME_OF_DAY_OPTIONS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `picker-btn modal-nav${this.state.timeOfDay === opt.id ? ' active' : ''}`;
+        btn.textContent = opt.label;
+        btn.addEventListener('click', () => {
+          this.sound.unlockAndStartMusic();
+          this.setTimeOfDay(opt.id);
+        });
+        this.dom.timeOfDayPicker.appendChild(btn);
+      }
+    }
+
     // Countries (showing electric no-smoke vs steam/diesel label)
     this.dom.countryGrid.innerHTML = '';
     for (const t of THEMES) {
@@ -954,6 +1142,9 @@ class WorldRail3DGame {
       this.dom.countryGrid.appendChild(btn);
     }
 
+    if (this.dom.menuStarsSummary) {
+      this.dom.menuStarsSummary.textContent = `⭐ 累計 ${this.state.totalStars || 0} 星`;
+    }
     if (this.dom.menuWordsSummary) {
       this.dom.menuWordsSummary.textContent = `📖 中 ${this.state.learnedWords.length}/${CHINESE_WORDS.length} · 🔤 英 ${this.state.learnedEnglishWords.length}/${ENGLISH_WORDS.length}`;
     }
@@ -1122,18 +1313,20 @@ class WorldRail3DGame {
 
   /**
    * Deadlock-free priority railway block signal: lower-index trains hold priority while
-   * higher-index trains smoothly yield before shared junctions until the track clears.
+   * higher-index trains smoothly yield before shared surface junctions (underground tunnel trains never collide).
    */
   _computeBlockSignalFactor(trainIdx) {
     const self = this.runningTrains[trainIdx];
     if (!self || self.arrived || trainIdx === 0) return 1.0;
 
     const myPose = self.spline.sampleAtDistance(self.dist);
+    if (myPose.hidden) return 1.0;
     for (let otherIdx = 0; otherIdx < trainIdx; otherIdx += 1) {
       const other = this.runningTrains[otherIdx];
       if (!other || other.arrived) continue;
       for (const offset of [0, -0.5, -1.0]) {
         const oPose = other.spline.sampleAtDistance(Math.max(0, other.dist + offset));
+        if (oPose.hidden) continue;
         const d = Math.hypot(myPose.x - oPose.x, myPose.y - oPose.y);
         if (d < 1.18) {
           return 0.06;
@@ -1182,8 +1375,35 @@ class WorldRail3DGame {
             );
             rt.lastWorldPos = pos;
 
-            // Only emit smoke for Steam / Diesel locomotives; Electric trains emit ZERO smoke!
-            if (emitsSmoke && !rt.arrived && pos) {
+            // Play underground echo whoosh the instant the locomotive dives into a mountain tunnel
+            const isHiddenNow = Boolean(pos?.hidden);
+            if (isHiddenNow && !rt.wasHidden && !rt.arrived) {
+              this.sound.playTunnelWhoosh();
+              this.input.rumble(35, 0.1, 0.04);
+            }
+            rt.wasHidden = isHiddenNow;
+
+            // Live bonus gift pickup when rolling across an optional gift tile
+            if (
+              pos &&
+              !isHiddenNow &&
+              Number.isInteger(pos.gridX) &&
+              Number.isInteger(pos.gridY)
+            ) {
+              const gk = `${pos.gridX},${pos.gridY}`;
+              const tile = this.board.grid[pos.gridY]?.[pos.gridX];
+              if (tile?.bonusGift && !this.collectedGiftKeys.has(gk)) {
+                this.collectedGiftKeys.add(gk);
+                this.sound.playGiftPickup();
+                const w = this.scene3D.gridToWorld(pos.gridX, pos.gridY);
+                this.train3D.spawnGiftSparkles(w.x, w.z);
+                this.input.rumble(55, 0.16, 0.12);
+                this.updateHud();
+              }
+            }
+
+            // Only emit smoke for Steam / Diesel locomotives above ground; Electric trains emit ZERO smoke!
+            if (emitsSmoke && !rt.arrived && pos && !isHiddenNow) {
               rt.smokeTimer += dt;
               const interval = this.board.theme.trainType === 'steam' ? 0.12 : 0.24;
               if (rt.smokeTimer >= interval) {
@@ -1201,7 +1421,7 @@ class WorldRail3DGame {
 
           if (this.cameraFollowTrain) {
             const lead = this.runningTrains.find((r) => !r.arrived) || this.runningTrains[0];
-            if (lead?.lastWorldPos) {
+            if (lead?.lastWorldPos && !lead.lastWorldPos.hidden) {
               this.scene3D.camTarget.targetX = lead.lastWorldPos.headWorldX;
               this.scene3D.camTarget.targetZ = lead.lastWorldPos.headWorldZ;
             }
@@ -1230,7 +1450,7 @@ class WorldRail3DGame {
         }
 
         this.scene3D.update(dt);
-        this.board3D.update(dt, timeSec, this.evalResult, this.cursor, this.phase);
+        this.board3D.update(dt, timeSec, this.evalResult, this.cursor, this.phase, this.collectedGiftKeys);
         this.train3D.updateEffects(dt);
         this.scene3D.render();
       }

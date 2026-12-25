@@ -370,6 +370,14 @@ test('SoundEngine schedules classical music and triggers all train SFX without e
       sound.playChugTick(trainType);
     }
     sound.playArrivalCelebration();
+    sound.playGiftPickup();
+    sound.playTunnelWhoosh();
+    sound.playSheepBaa();
+    sound.playBellChime();
+    sound.playBoatHorn();
+    sound.playWindmillWhoosh();
+    sound.playLeafRustle();
+    sound.playToyPop();
     sound.stopMusic();
     assert.equal(sound.isPlayingMusic, false);
   } finally {

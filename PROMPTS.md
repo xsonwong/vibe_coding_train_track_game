@@ -222,3 +222,10 @@
 - **對應 Prompt**：
   > 1, 2, 3 都可以做
 
+### Commit 30 — 玩具箱趣味音效、晝夜選單切換、三星禮物通關介面整合與 3D 瀏覽器實機驗收
+- **階段說明**：於 `src/audio/soundEngine.js` 新增 8 款 Web Audio 互動音效（禮物加分音、山洞回音、綿羊叫、鐘樓鐘聲、渡輪船笛、風車呼呼聲、花瓣樹葉沙沙聲與玩具彈跳音）；於 `index.html`、`styles/main.css` 與 `src/main.js` 整合右上角 `🎁 X/Y` 即時禮盒計數、過關 `⭐⭐⭐` 三星評價與累計星數、`☰ 選單` 晝夜時段切換器（日間／黃昏／夜景／自動輪替）、全場景及起點／終點／隧道點擊與手掣互動、行車中即時執禮物爆星光與穿山隧道回音（並優化暖金探照燈通透度與地下列車免撞閉塞邏輯）；更新 `README.md` 與 `tests/core.test.js`（17/17 全部通過，並完成 3D 瀏覽器夜景探照燈＋穿山隧道＋禮物收集＋三星過關雙語小教室實機驗收零錯誤）。
+- **交付檔案**：`src/audio/soundEngine.js`、`index.html`、`styles/main.css`、`src/main.js`、`src/render/train3D.js`、`README.md`、`tests/core.test.js`、`PROMPTS.md`
+- **對應 Prompt**：
+  > 1, 2, 3 都可以做
+
+

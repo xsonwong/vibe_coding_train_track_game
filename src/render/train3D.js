@@ -60,9 +60,9 @@ export class Train3DSystem {
       const flashActive = rig.flashTimer > 0;
       rig.headlightGroup.visible = lightsOn || flashActive;
       const beamScale = isNight ? 1.0 : isSunset ? 0.65 : flashActive ? 0.85 : 0;
-      rig.outerBeamMat.opacity = 0.28 * beamScale;
-      rig.innerBeamMat.opacity = 0.36 * beamScale;
-      rig.groundPoolMat.opacity = 0.34 * beamScale;
+      rig.outerBeamMat.opacity = 0.17 * beamScale;
+      rig.innerBeamMat.opacity = 0.24 * beamScale;
+      rig.groundPoolMat.opacity = 0.26 * beamScale;
 
       if (lightsOn) {
         rig.matGlass.color.set('#ffe596');
@@ -120,25 +120,25 @@ export class Train3DSystem {
 
     // Volumetric 3D headlight cone + warm ground light pool (shines ahead in +X)
     const outerBeamMat = new THREE.MeshBasicMaterial({
-      color: '#fff2a6',
+      color: '#ffe27a',
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.17,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
     const innerBeamMat = new THREE.MeshBasicMaterial({
-      color: '#fffbe0',
+      color: '#fff3b0',
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.24,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
     const groundPoolMat = new THREE.MeshBasicMaterial({
-      color: '#fde68a',
+      color: '#fcd34d',
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.26,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
